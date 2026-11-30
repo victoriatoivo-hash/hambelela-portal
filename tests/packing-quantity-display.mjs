@@ -1,0 +1,13 @@
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const s=fs.readFileSync('assets/js/packing-list.js','utf8');
+const ctx=vm.createContext({styles:[]});
+vm.runInContext('const document={createElement:()=>({}),head:{append:s=>styles.push(s.textContent)}};'+s.slice(s.indexOf('  const packedQuantityStyle'),s.indexOf('  let tasks =')),ctx);
+assert.equal(ctx.styles.length,1);
+assert.match(ctx.styles[0],/quantity_packed/);
+assert.match(ctx.styles[0],/height: auto !important/);
+assert.match(ctx.styles[0],/max-height: none !important/);
+assert.match(ctx.styles[0],/white-space: normal !important/);
+assert.doesNotMatch(ctx.styles[0],/quantity_planned/);
+console.log('PASS packed quantity cells can expand without changing planned quantities');

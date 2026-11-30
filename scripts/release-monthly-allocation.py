@@ -4,7 +4,7 @@ from pathlib import Path
 
 paths = ['assets/js/packing-list.js']
 def git(*args): return subprocess.check_output(['git', *args])
-expected = {p: git('show','9d1ce82b9da4ad9077431611c343d2f222909d42:'+p) for p in paths}
+expected = {p: git('show','300a3d4d646766d6a2e25533cc351029d583a40f:'+p) for p in paths}
 desired = {p: Path(p).read_bytes() for p in paths}
 def norm(data): return data.replace(b'\r\n',b'\n') if data is not None else None
 def public_script():

@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   monthly-pack-allocation:
-    if: github.ref == 'refs/heads/codex/packing-workload-performance' && github.sha == inputs.approved_sha
+    if: github.ref == 'refs/heads/codex/packing-quantity-display-fix' && github.sha == inputs.approved_sha
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -41,6 +41,7 @@ jobs:
           node --check assets/js/packing-list.js
           node tests/packing-monthly-allocation.mjs
           node tests/packing-workload-performance.mjs
+          node tests/packing-quantity-display.mjs
           node tests/packing-review-search-pagination.mjs
           node tests/packing-runtime-performance-static.mjs
           php tests/packing-monthly-history.php

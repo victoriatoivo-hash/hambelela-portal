@@ -44,6 +44,27 @@
 
   if (!body || !config.dataUrl || !config.actionUrl) return;
 
+  // Display all saved counts without changing the quantity editor or stored values.
+  const packedQuantityStyle = document.createElement('style');
+  packedQuantityStyle.textContent = `
+    .packing-list-page .packing-group-table tr.packing-board-row:has(> td[data-column-key="quantity_packed"]),
+    .packing-list-page .packing-group-table tr.packing-board-row > td[data-column-key="quantity_packed"] {
+      height: auto !important;
+      max-height: none !important;
+    }
+    .packing-list-page .packing-group-table td[data-column-key="quantity_packed"] .packing-editable-cell:not(.is-editing) {
+      height: auto !important;
+      max-height: none !important;
+      padding-block: 4px;
+    }
+    .packing-list-page .packing-group-table td[data-column-key="quantity_packed"] .packing-editable-display {
+      white-space: normal !important;
+      overflow-wrap: anywhere;
+      max-height: none !important;
+    }
+  `;
+  document.head.append(packedQuantityStyle);
+
   let tasks = [];
   let packers = [];
   let currentUser = {};
