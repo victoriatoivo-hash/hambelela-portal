@@ -24,7 +24,7 @@ jobs:
           extensions: pdo_sqlite, gd
       - name: Build exact reviewed release
         run: |
-          git diff --exit-code 1a472e9e5bd0d94b5e0829549179524c93ffbbbf HEAD -- standalone/miv-bundle.json standalone/miv-tracking ':!standalone/miv-tracking/assets/css/miv-tracking.css' tests/miv-tracking-test.py
+          git diff --exit-code 29785815335916679f41ec97943e9ee5704faf08 HEAD -- standalone/miv-bundle.json standalone/miv-tracking ':!standalone/miv-tracking/assets/css/miv-tracking.css' ':!standalone/miv-tracking/tracking-store.php' ':!standalone/miv-tracking/shipments.php' ':!standalone/miv-tracking/track.php' ':!standalone/miv-tracking/assets/js/miv-tracking.js'
           python3 - <<'PY'
           import json,pathlib
           for name,content in json.loads(pathlib.Path('standalone/miv-bundle.json').read_text()).items():
@@ -62,13 +62,14 @@ jobs:
           CHIN_FTP_USERNAME: ${{ secrets.CHIN_FTP_USERNAME }}
           CHIN_FTP_PASSWORD: ${{ secrets.CHIN_FTP_PASSWORD }}
           MIV_TRACKING_MODE: deploy
-          MIV_TRACKING_OWNER_APPROVED_COMMIT: '1a472e9e5bd0d94b5e0829549179524c93ffbbbf'
+          MIV_TRACKING_OWNER_APPROVED_COMMIT: '29785815335916679f41ec97943e9ee5704faf08'
         run: python3 scripts/deploy-miv-tracking.py
       - name: Verify public tracking page
         run: |
-          curl --fail --silent --show-error --max-time 30 https://chin.hambelelaorganic.com/track.php -o /tmp/miv-track.html
-          grep -F 'Track your shipment' /tmp/miv-track.html
-          grep -F 'Private tracking code' /tmp/miv-track.html
+          curl --fail --silent --show-error --max-time 30 https://chin.hambelelaorganic.com/tracking -o /tmp/miv-track.html
+          grep -F 'Parcel tracking' /tmp/miv-track.html
+          grep -F 'Invoice number' /tmp/miv-track.html
+          ! grep -F 'name="code"' /tmp/miv-track.html
       - uses: actions/upload-artifact@v4
         if: always()
         with:

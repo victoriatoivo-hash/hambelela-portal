@@ -21,6 +21,8 @@ patch('assets/js/miv-shipping.js',[
     ('<button type="button" class="miv-btn miv-btn-secondary" data-edit-invoice="${i.id}">Edit</button>','<button type="button" class="miv-btn miv-btn-secondary" data-edit-invoice="${i.id}">Edit</button><a class="miv-btn miv-btn-secondary" href="/shipments.php?id=${Number(i.id)}">Manage Shipment</a>'),
     (" issuedInvoice=i;$('#invNumber').textContent=i.number;"," issuedInvoice=i;if($('#invoiceShipment'))$('#invoiceShipment').href='/shipments.php?id='+Number(i.id);$('#invNumber').textContent=i.number;")])
 patch('.htaccess',[('bootstrap|schema|setup-key|ai-config','bootstrap|schema|setup-key|ai-config|tracking-store')])
+with (app/'.htaccess').open('a',encoding='utf-8') as ht:
+    ht.write('\n# Short public shipment tracking URL; preserve the old PHP endpoint.\nRewriteEngine On\nRewriteRule ^tracking/?$ track.php [L]\n')
 for p in overlay.rglob('*'):
     if p.is_file():
         target=app/p.relative_to(overlay);target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,target)

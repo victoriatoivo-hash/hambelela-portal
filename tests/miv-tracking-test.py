@@ -8,10 +8,10 @@ with tempfile.TemporaryDirectory() as d:
     db=sqlite3.connect(private/'miv.sqlite')
     db.executescript('CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT,email TEXT,password_hash TEXT); CREATE TABLE miv_invoices(id INTEGER PRIMARY KEY,owner_id INTEGER,request_id TEXT,source_reference TEXT,invoice_json TEXT);')
     for id,owner in [(1,1),(2,1),(3,2)]:
-        invoice={'issued_on':'2026-01-01','customer':'Private Name '+str(id),'phone':'PRIVATEPHONE','total_cents':50000,'bank':{'account_number':'PRIVATEBANK'}}
+        invoice={'issued_on':'2026-01-01','customer':'Private Name '+str(id),'phone':'PRIVATEPHONE','total_cents':50000,'bank':{'account_number':'PRIVATEBANK'},'items':[{'name':'Scale' if id==1 else 'Other item','quantity':2},{'name':'Bottles' if id==1 else 'Other bottles','quantity':5}]}
         db.execute('INSERT INTO miv_invoices VALUES(?,?,?,?,?)',(id,owner,str(id),None,json.dumps(invoice)))
     db.commit();db.close()
-    router=d/'router.php';router.write_text("""<?php $_SERVER['HTTPS']='on';$p=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);if($p==='/')$p='/index.php';if(!str_ends_with($p,'.php'))return false;require __DIR__.'/public'.$p;""")
+    router=d/'router.php';router.write_text("""<?php $_SERVER['HTTPS']='on';$p=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);if($p==='/')$p='/index.php';if($p==='/tracking'||$p==='/tracking/')$p='/track.php';if(!str_ends_with($p,'.php'))return false;require __DIR__.'/public'.$p;""")
     (app/'fixture.php').write_text("""<?php require __DIR__.'/bootstrap.php';$_SESSION['miv_user']=['id'=>(int)($_GET['owner']??1),'name'=>'Fixture'];echo csrf();""")
     log=open(d/'server.log','w');proc=subprocess.Popen(['php','-S','127.0.0.1:18841','-t',str(app),str(router)],stdout=log,stderr=log)
     def req(path,data=None,cookie='',photo=None):
@@ -51,18 +51,46 @@ with tempfile.TemporaryDirectory() as d:
         def update(photo=None,**fields):
             pid,ver=parcel();return post(1,'update',photo=photo,parcel_id=pid,version=ver,day=today,note=fields.pop('note',''),**fields)
         assert update(stage='ordered')[0]==303
+        status,body,_=req('/shipments.php?id=1',cookie=admin)
+        keys=re.findall(rb'name="line_key" value="([a-f0-9]{64})"',body)
+        assert len(keys)==2 and b'Confirm received at China depot' in body
+        k1,k2=[k.decode() for k in keys]
+        def receive(key,qty,before,**kw):return post(1,'receive_item',line_key=key,quantity=qty,received_before=before,received_on=kw.pop('day',today),note=kw.pop('note',''),**kw)
+        assert receive(k1,3,0)[0]==422
+        assert receive(k1,1,0)[0]==303
+        assert receive(k1,1,0)[0]==422
+        assert receive(k1,1,1)[0]==303
+        assert receive(k2,2,0,note='PRIVATE RECEIPT NOTE')[0]==303
+        assert receive(k2,4,2)[0]==422
+        assert post(1,'receive_item',line_key=k2,quantity=1,received_before=2,received_on='2099-01-01')[0]==422
+        def allocate(first,second):
+            pid,ver=parcel();return post(1,'allocate_items',parcel_id=pid,version=ver,**{'allocation['+k1+']':first,'allocation['+k2+']':second})
+        assert allocate(2,3)[0]==422
+        assert allocate(2,2)[0]==303
         assert update(stage='scheduled',ship_on='2027-01-01',eta_sa='2027-01-12',eta_na='2027-01-20')[0]==303
         assert update(kind='eta',eta_sa='2027-01-14')[0]==422
         assert update(kind='eta',eta_sa='2027-01-14',note='Supplier delay')[0]==303
         assert update(stage='shipped',photo=b'not an image')[0]==422
         image=subprocess.check_output(['php','-r','$im=imagecreatetruecolor(10,10);imagepng($im);'])
-        assert update(stage='shipped',photo=image)[0]==303
+        assert update(stage='shipped',photo=image)[0]==422
+        assert update(stage='shipped',photo=image,note='Partial shipment, remaining bottles awaiting depot')[0]==303
+        assert allocate(1,1)[0]==422
+        assert receive(k2,3,2)[0]==303
         assert update(stage='transit_sa')[0]==303
         assert update(kind='delay',note='Transport delay')[0]==303
         assert update(kind='resume',note='Transport resumed')[0]==303
         assert post(1,'parcel',label='Parcel 2')[0]==303
         assert post(1,'update',parcel_id=pid,version=ver,day=today,stage='arrived_sa',note='')[0]==422
-        status,body,h=req('/track.php');guest=h.get('Set-Cookie').split(';')[0];csrf=re.search(rb'name="csrf" value="([^"]+)',body)[1].decode()
+        status,body,h=req('/tracking');guest=h.get('Set-Cookie').split(';')[0];csrf=re.search(rb'name="csrf" value="([^"]+)',body)[1].decode()
+        assert b'Parcel tracking' in body and b'name="code"' not in body
+        assert req('/tracking',{'csrf':csrf,'number':'MIV-INV-2026-000001'},guest)[0]==303
+        status,body,_=req('/tracking',cookie=guest)
+        assert status==200 and b'2 of 2 invoice lines fully received' in body and b'Items in this parcel' in body and b'Scale' in body and b'Bottles' in body
+        assert b'PRIVATE RECEIPT NOTE' not in body and b'Partial shipment, remaining bottles awaiting depot' not in body and b'Private Name' not in body and b'PRIVATEPHONE' not in body and b'PRIVATEBANK' not in body
+        assert req('/track.php?photo=1',cookie=guest)[0]==404
+        assert req('/tracking',{'csrf':csrf,'number':'MIV-INV-2026-000003'},guest)[0]==404
+        assert req('/tracking',{'csrf':csrf,'number':'MIV-INV-2026-000002'},guest)[0]==303
+        assert b'Scale' not in req('/tracking',cookie=guest)[1]
         assert req('/track.php',{'csrf':csrf,'number':'MIV-INV-2026-000001','code':secret2},guest)[0]==404
         assert req('/track.php',{'csrf':csrf,'number':'MIV-INV-2026-000001','code':secret},guest)[0]==303
         status,body,_=req('/track.php',cookie=guest)
@@ -81,6 +109,8 @@ with tempfile.TemporaryDirectory() as d:
         assert b'Find your shipment' in req('/track.php',cookie=guest)[1]
         assert db.execute('SELECT COUNT(*) FROM miv_invoices').fetchone()[0]==3
         assert db.execute('SELECT COUNT(*) FROM miv_tracking_events').fetchone()[0]==16
+        assert db.execute('SELECT SUM(qty) FROM miv_tracking_item_receipts WHERE invoice_id=1').fetchone()[0]==7
+        assert db.execute('SELECT SUM(qty) FROM miv_tracking_item_allocations').fetchone()[0]==4
         db.close()
         print('MIV tracking HTTP tests passed: payment, all stages, revised dates, photos, delays, parcels, access boundaries and link rotation')
     except Exception:
