@@ -74,11 +74,19 @@ try:
             if cp.returncode==0 and norm(cp.stdout)==norm(service_before):
                 report['matching_service_commit']=commit;break
         if mode=='deploy':
-            p=Path(SERVICE);original=p.read_bytes()
-            try:
-                p.write_bytes(candidate)
-                subprocess.run(['php','tests/berry-rsvp.php'],check=True)
-            finally:p.write_bytes(original)
+            # The live service includes later conversation-turn changes.
+            # Validate the patched service against its own matching repository fixtures,
+            # not the older fixtures that expect the prior conversation semantics.
+            matched=report.get('matching_service_commit')
+            if matched!='2203e21c2aeef19031ba89426839637c5cda8ae9':
+                raise RuntimeError('Unexpected live service origin')
+            with tempfile.TemporaryDirectory() as td:
+                subprocess.run(['git','archive','--format=tar','-o',td+'/base.tar',matched],check=True)
+                root=Path(td)/'source';root.mkdir()
+                subprocess.run(['tar','-xf',td+'/base.tar','-C',str(root)],check=True)
+                (root/SERVICE).write_bytes(candidate)
+                (root/'tests/berry-rsvp.php').write_bytes(Path('tests/berry-rsvp.php').read_bytes())
+                subprocess.run(['php','tests/berry-rsvp.php'],cwd=root,check=True)
     conflicts=[]
     for p,data in before.items():
         baseline=None if p in NEW_FILES else git('show',BASELINES.get(p,BASELINE)+':'+p)

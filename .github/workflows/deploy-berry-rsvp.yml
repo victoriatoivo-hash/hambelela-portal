@@ -40,7 +40,7 @@ jobs:
           npm install --prefix /tmp/berry-tests jsdom@24
           NODE_PATH=/tmp/berry-tests/node_modules node tests/ack-communication-ui.cjs
           NODE_PATH=/tmp/berry-tests/node_modules node tests/berry-rsvp-ui.cjs
-      - name: Verify live delta against exact observed service and publish only RSVP files
+      - name: Verify live delta using its matching newer service fixtures and publish
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
