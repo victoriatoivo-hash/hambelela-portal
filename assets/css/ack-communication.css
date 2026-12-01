@@ -150,3 +150,36 @@ dialog.ack-report-dialog[open] .ack-report-bubble small {
 #ack-table tr.ack-needs-reply>td:first-child{box-shadow:inset 3px 0 #c58272}
 #ack-tabs .ack-attention-count{display:inline-block;min-width:1.5em;padding:1px 5px;margin-inline-start:5px;border-radius:10px;text-align:center;background:#f8e7e2;color:#803c30;font-variant-numeric:tabular-nums}
 @media(max-width:650px){#ack-table tr.ack-needs-reply{box-shadow:inset 3px 0 #c58272;background:#fff8f5}#ack-table tr.ack-needs-reply>td:first-child{box-shadow:none}}
+
+
+/* Berry Good Times — marker-matched RSVP only. Portal type and spacing. */
+.ack-berry-notice.hb-portal-notice{box-sizing:border-box;width:min(94vw,720px);max-width:720px;max-height:calc(100dvh - 32px);padding:0!important;border:1px solid #e7d8da;border-radius:14px;background:#fff;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;box-shadow:0 18px 60px #26311f30}
+.ack-berry-notice > [hidden],.ack-berry-card [hidden]{display:none!important}
+.ack-berry-card,.ack-berry-card *{box-sizing:border-box}
+.ack-berry-card{--berry-red:#a10437;--berry-ink:#1c2118;--berry-muted:#62675e;--berry-border:#e8dadd;--berry-soft:#fff4f5;background:white;color:var(--berry-ink);font:400 12px/1.5 Jost,sans-serif;text-align:left;overflow:hidden;border-radius:12px}
+.ack-berry-card header{display:block!important;position:static!important;background:white;color:var(--berry-ink);padding:0 0 14px!important;margin:0!important;border:0!important;text-align:center}
+.ack-berry-card header img{display:block;width:100%;height:auto;aspect-ratio:2.7;object-fit:contain;background:#f8f7f2;margin:0 0 14px;border:0;border-radius:0}
+.ack-berry-card header h2{font:600 23px/1.25 Jost,sans-serif!important;color:var(--berry-red)!important;letter-spacing:normal;text-transform:none;margin:0 12px 4px!important}
+.ack-berry-card header p{font:400 12px/1.5 Jost,sans-serif;color:var(--berry-muted);margin:0 12px!important;text-transform:none;letter-spacing:normal}
+.ack-berry-card .ack-berry-info{margin:0 18px 13px!important;padding:11px 13px;background:#fff4f5;color:#59232f;border:1px solid #efd4db;border-inline-start:3px solid var(--berry-red);border-radius:8px;font:400 12px/1.5 Jost,sans-serif;text-align:left}
+.ack-berry-card form{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px!important;margin:0!important;padding:0 18px 17px!important;align-items:stretch;min-width:0}
+.ack-berry-card fieldset{min-width:0;display:flex;flex-direction:column;align-items:stretch;gap:5px;margin:0!important;padding:8px 10px 10px!important;border:1px solid var(--berry-border);border-radius:10px;background:#fff}
+.ack-berry-card legend{max-width:100%;padding:0 5px;color:var(--berry-red);font:600 12px/1.4 Jost,sans-serif;white-space:normal;text-align:left}
+.ack-berry-card fieldset>label:not(.ack-berry-extra){display:flex!important;align-items:center;gap:8px;min-height:32px;min-width:0;padding:6px 9px!important;margin:0!important;border:1px solid #eee2e4;border-radius:7px;background:#fff;color:var(--berry-ink);font:400 12px/1.4 Jost,sans-serif;cursor:pointer;text-align:left;overflow-wrap:anywhere}
+.ack-berry-card fieldset>label:not(.ack-berry-extra):hover{background:#fff7f8;border-color:#ddbac6}
+.ack-berry-card input[type=radio]{appearance:auto!important;accent-color:var(--berry-red);display:block!important;width:16px!important;min-width:16px!important;height:16px!important;min-height:16px!important;flex:0 0 16px!important;margin:0!important;padding:0!important;box-shadow:none!important;cursor:pointer}
+.ack-berry-card fieldset>label:has(input:checked){background:#fff1f3;border-color:var(--berry-red);color:#75102e}
+.ack-berry-card fieldset .ack-berry-extra:not([hidden]){display:grid;gap:4px;margin:5px 0 0!important;padding:0!important;border:0;background:transparent;color:var(--berry-muted);font:400 11.5px/1.4 Jost,sans-serif}
+.ack-berry-card textarea{display:block;box-sizing:border-box;width:100%;min-width:0;min-height:64px;margin:0!important;padding:8px 10px!important;border:1px solid #dec8cf;border-radius:8px;background:white;color:var(--berry-ink);font:400 12px/1.5 Jost,sans-serif;resize:vertical;letter-spacing:normal;text-transform:none}
+.ack-berry-card form>p,.ack-berry-card form>footer{grid-column:1/-1}
+.ack-berry-card form>p{margin:0!important;color:var(--berry-muted);font:400 12px/1.5 Jost,sans-serif;overflow-wrap:anywhere}
+.ack-berry-card form>p[role=status]:empty{display:none!important}
+.ack-berry-card form>p[role=status]:not(:empty){padding:9px 11px;background:#fff4f5;border-radius:7px;color:var(--berry-red)}
+.ack-berry-card footer{display:flex!important;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin:0!important;padding:11px 0 0!important;border-top:1px solid #eedfe2;background:white;position:static!important}
+.ack-berry-card footer button{display:inline-flex!important;align-items:center;justify-content:center;min-height:40px;min-width:0;border:1px solid #d9b5c2;border-radius:8px;background:white;color:var(--berry-red);padding:8px 15px!important;margin:0!important;font:500 11.5px/1.4 Jost,sans-serif;cursor:pointer;box-shadow:none;text-transform:none;letter-spacing:normal}
+.ack-berry-card footer button[type=submit]{background:var(--berry-red)!important;border-color:var(--berry-red);color:white!important;font-weight:600}
+.ack-berry-card footer button:hover{background:#fff4f5}
+.ack-berry-card footer button[type=submit]:hover{background:#81032b!important}
+.ack-berry-card button:disabled{opacity:.65;cursor:wait}
+.ack-berry-card :is(button,input,textarea):focus-visible{outline:2px solid var(--berry-red);outline-offset:2px}
+@media(max-width:650px){.ack-berry-notice.hb-portal-notice{width:calc(100vw - 20px);max-height:calc(100dvh - 20px);border-radius:12px}.ack-berry-card header h2{font-size:21px!important}.ack-berry-card header img{margin-bottom:11px}.ack-berry-card .ack-berry-info{margin-inline:12px!important}.ack-berry-card form{grid-template-columns:1fr;padding:0 12px 12px!important;gap:10px!important}.ack-berry-card fieldset{padding:8px!important}.ack-berry-card fieldset>label:not(.ack-berry-extra){min-height:44px;font-size:14px}.ack-berry-card legend{font-size:13px}.ack-berry-card textarea{font-size:16px}.ack-berry-card footer{display:grid!important;grid-template-columns:1fr 1fr}.ack-berry-card footer button{min-height:44px;font-size:13px;padding-inline:8px!important}}

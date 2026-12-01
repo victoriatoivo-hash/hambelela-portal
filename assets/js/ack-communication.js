@@ -31,13 +31,68 @@
   block.innerHTML='<h2>Image and question</h2><label>Attach an image (optional, JPG or PNG up to 2 MB)<input type="file" name="material_image" accept="image/png,image/jpeg"></label><label>Question for each employee (optional)<textarea name="material_question" maxlength="1200"></textarea></label>';
   if(old?.image_type){const label=el('label','Remove existing image '),c=el('input');c.type='checkbox';c.name='remove_image';label.append(c);block.append(label);}
   form.querySelector('footer').before(block);form.elements.material_question.value=old?.question||'';
+  if(!old){const preset=btn('Use Berry Good Times RSVP',()=>{
+   form.elements.material_question.value='Berry Good Times | RSVP v1';
+   const title=form.elements.title;if(title&&!title.value)title.value='Berry Good Times | Year-end outing';
+   const req=form.elements.required;if(req)req.checked=false;
+  });preset.className='ack-action secondary';block.append(preset);}
+
  }
  async function fields(form){
   const out={question:form.elements.material_question.value,remove_image:!!form.elements.remove_image?.checked},file=form.elements.material_image.files[0];
   if(file){if(file.size>2097152)throw Error('Choose an image up to 2 MB.');out.image=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=()=>reject(Error('Could not read image.'));r.readAsDataURL(file);});}return out;
  }
+ const berryPoll='Berry Good Times | RSVP v1';
+ function berryForm(d,csrf,done,later){
+  const card=el('section');card.className='ack-berry-card';
+  const head=el('header');
+  if(d.image_type){const art=el('img');art.alt='EdenBerry logo over a strawberry field';art.src=base+'image.php?id='+Number(d.id);head.append(art);}
+  head.append(el('h2','Berry Good Times 🍓'),el('p','EdenBerry Farm · Saturday, 5 December'));
+  const info=el('p','Meet at the office by 9:00 am so we can leave together. The outing ends at 1:00 pm.');
+  info.className='ack-berry-info';
+  const form=el('form'),footer=el('footer'),status=el('p'),submit=el('button','Send my RSVP 🍓');
+  status.setAttribute('role','status');submit.type='submit';
+  function options(name,title,values,required){
+   const group=el('fieldset');group.append(el('legend',title));
+   for(const value of values){const label=el('label'),radio=el('input');radio.type='radio';radio.name=name;radio.value=value;radio.required=required;label.append(radio,document.createTextNode(value));group.append(label);}
+   form.append(group);return group;
+  }
+  function extra(group,name,prompt){
+   const label=el('label',prompt),input=el('textarea');input.name=name;input.maxLength=500;input.rows=2;label.className='ack-berry-extra';label.hidden=true;input.disabled=true;
+   label.append(input);group.append(label);return {label,input};
+  }
+  options('attendance','Are you coming?',['Count me in!','Not sure yet','I can’t make it'],true);
+  const drinks=options('drink','What would you like to drink?',['Water','Juice','Soft drink','Something else'],false);
+  const drink=extra(drinks,'drink_detail','What would you like?');
+  const diet=options('diet','Any food allergies or dietary requirements?',['None','Yes','I’ll tell Victoria privately'],false);
+  const dietText=extra(diet,'diet_detail','Anything Victoria should plan around? (Optional)');
+  options('fun','What are you most looking forward to?',['Strawberry picking','Team games','The food','A relaxed day out'],false);
+  function show(field,visible,required=false){field.label.hidden=!visible;field.input.disabled=!visible;field.input.required=visible&&required;}
+  form.addEventListener('change',()=>{const v=form.elements.drink.value;show(drink,['Juice','Soft drink','Something else'].includes(v),v==='Something else');show(dietText,form.elements.diet.value==='Yes');});
+  footer.append(submit);
+  if(later)footer.append(btn('Remind me later',later));
+  form.append(el('p','Wear comfy shoes and bring sunscreen and a water bottle.'),footer,status);card.append(head,info,form);
+  let key=crypto.randomUUID(),previous='',busy=false;
+  form.addEventListener('submit',async event=>{
+   event.preventDefault();event.stopPropagation();if(busy||!form.reportValidity())return;
+   const payload={};for(const [field,value] of new FormData(form))payload[field]=value.trim();
+   const body=JSON.stringify(payload);if(body!==previous){key=crypto.randomUUID();previous=body;}
+   busy=true;form.dataset.saving='1';submit.disabled=true;status.textContent='Saving your RSVP…';
+   try{await post(Number(d.id),csrf,'answer',body,key);status.textContent='Your RSVP was saved.';await done();}
+   catch(e){status.textContent=e.message;}finally{busy=false;delete form.dataset.saving;submit.disabled=false;}
+  });
+  return card;
+ }
  function controls(parent,d,csrf,own,manager,refresh){
   if(!d.question&&!d.image_type)return;
+  if(d.question===berryPoll && own){
+   const standard=parent.querySelector('#ack-respond');if(standard)standard.hidden=true;
+   if(d.release_state==='released'&&!d.withdrawn){
+    if(d.events.some(e=>e.event_type==='answer'))parent.prepend(el('p','Your RSVP was saved.'));
+    else if(d.status==='pending')parent.prepend(berryForm(d,csrf,refresh));
+   }
+   return;
+  }
   const block=el('section');block.className='ack-material';const active=d.release_state==='released'&&!d.withdrawn;
   if(d.image_type&&(!d.withdrawn||manager))block.append(btn('View image',()=>view(d.id,csrf,own&&active)));
   if(d.question){
@@ -57,6 +112,15 @@
  }
  function popup(dialog,n,csrf){
   const f=dialog.querySelector('form'),b=el('section');
+  if(n.question===berryPoll){
+   dialog.classList.add('ack-berry-notice');
+   const later=f.querySelector('[data-later]');
+   const card=berryForm(n,csrf,()=>dialog.close(),()=>{if(!card.querySelector('form').dataset.saving)later.click();});
+   dialog.addEventListener('cancel',e=>{if(card.querySelector('form').dataset.saving){e.preventDefault();e.stopImmediatePropagation();}});
+   for(const child of dialog.children)child.hidden=true;
+   dialog.setAttribute('aria-label','Berry Good Times outing RSVP');dialog.removeAttribute('aria-labelledby');
+   dialog.append(card);return;
+  }
   if(n.image_type){
    const row=el('div'),icon=el('span'),open=btn('View image',()=>view(n.id,csrf,true,true));
    row.className='ack-attachment-row';icon.className='ack-notice-icon';icon.setAttribute('aria-hidden','true');

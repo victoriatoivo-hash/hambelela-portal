@@ -130,6 +130,31 @@ final class Service
         }catch(\Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
     }
     public static function uuid():string{$h=bin2hex(random_bytes(16));return substr($h,0,8).'-'.substr($h,8,4).'-'.substr($h,12,4).'-'.substr($h,16,4).'-'.substr($h,20);}
+    private static function berryRsvp(string $message):string{
+        $answer=json_decode($message,true);
+        if(!is_array($answer))throw new \DomainException('Open the outing poll and select your answers.');
+        $options=[
+            'attendance'=>['Count me in!','Not sure yet','I can’t make it'],
+            'drink'=>['Water','Juice','Soft drink','Something else'],
+            'diet'=>['None','Yes','I’ll tell Victoria privately'],
+            'fun'=>['Strawberry picking','Team games','The food','A relaxed day out'],
+        ];
+        $labels=['attendance'=>'Attendance','drink'=>'Drink','diet'=>'Dietary requirements','fun'=>'Looking forward to'];
+        $lines=[];
+        foreach($options as $field=>$allowed){
+            $value=$answer[$field]??'';
+            if(!is_string($value)||($value!==''&&!in_array($value,$allowed,true))||($field==='attendance'&&$value===''))throw new \DomainException('Choose an available answer for the outing poll.');
+            if($value!=='')$lines[]=$labels[$field].': '.$value;
+        }
+        foreach(['drink_detail'=>'Drink preference','diet_detail'=>'Dietary notes'] as $field=>$label){
+            $value=$answer[$field]??'';
+            if(!is_string($value)||!preg_match('/\A.{0,500}\z/us',$value))throw new \DomainException('Keep each note under 500 characters.');
+            $value=trim($value);
+            if($field==='drink_detail'&&($answer['drink']??'')==='Something else'&&$value==='')throw new \DomainException('Please add your drink preference.');
+            if($value!==''&&($field==='drink_detail'?in_array($answer['drink']??'',['Juice','Soft drink','Something else'],true):($answer['diet']??'')==='Yes'))$lines[]=$label.': '.$value;
+        }
+        return implode("\n",$lines);
+    }
     public function respond(int $actor,array $body,string $session):void{
         $key=$this->token((string)($body['request_key']??''));$id=(int)($body['recipient_id']??0);$action=(string)($body['action']??'');$message=trim((string)($body['message']??''));
         $this->db->beginTransaction();try{
@@ -158,6 +183,11 @@ final class Service
                     if(!$employee)throw new \DomainException('Only the recipient can record this response.');
                     if($action==='answer'){
                         if(!$d['question']||$message===''||strlen($message)>6000)throw new \DomainException('Type an answer to the question (up to 6,000 bytes).');
+                        if($d['question']==='Berry Good Times | RSVP v1'){
+                            if($d['status']!=='pending')throw new \DomainException('Your RSVP has already been recorded or is no longer available.');
+                            $message=self::berryRsvp($message);
+                            $this->db->prepare("UPDATE portal_ack_recipients SET status='acknowledged',acknowledged_at=?,session_reference=? WHERE id=?")->execute([$this->now(),hash('sha256',$session),$id]);
+                        }
                     }else{
                         if(!$d['image_type'])throw new \DomainException('No image is attached.');
                         if($action!=='image_opened'&&!$this->rows("SELECT id FROM portal_ack_events WHERE recipient_id=? AND event_type='image_opened' LIMIT 1",[$id]))throw new \DomainException('View the image first.');
@@ -175,6 +205,7 @@ final class Service
                 $this->db->prepare('UPDATE portal_ack_events SET notification_delivered_at=?,evidence_recorded_at=? WHERE request_key=?')->execute([$this->now(),$this->now(),$key]);
                 $this->db->commit();return;
             }
+            if($d['question']==='Berry Good Times | RSVP v1'&&in_array($action,['acknowledge','clarify','reply','explained_personally'],true))throw new \DomainException('Please use the outing RSVP choices.');
             if($d['status']==='acknowledged')throw new \DomainException('Completed acknowledgments cannot be edited. Send a revised instruction instead.');
             if(in_array($action,['acknowledge','clarify'],true)){
                 if((int)$d['employee_id']!==$actor)throw new \DomainException('Only the assigned employee may respond.');
