@@ -13,9 +13,10 @@ def patch(path,changes):
         text=text.replace(old,new,1)
     p.write_text(text)
 patch('index.php',[
-    ('<button data-tab="orders">Orders & Payments</button>','<button data-tab="orders">Orders & Payments</button>\n    <a class="miv-tracking-tab" href="/shipments.php">Shipments</a>'),
+    ('<button data-tab="orders">Orders & Payments</button>','<a class="miv-tracking-tab" href="/shipments.php">Shipments</a>\n    <button data-tab="orders">Orders & Payments</button>'),
+    ('<div class="account-bar"><b>MIV Shipping</b>','<div class="account-bar"><b>MIV Shipping</b><a class="miv-btn miv-btn-secondary miv-track-shortcut" href="/shipments.php">Shipments</a>'),
     ('<button id="invoiceEdit" type="button" class="miv-btn miv-btn-secondary">Edit Invoice</button>','<button id="invoiceEdit" type="button" class="miv-btn miv-btn-secondary">Edit Invoice</button><a id="invoiceShipment" href="/shipments.php" class="miv-btn miv-btn-secondary">Manage Shipment</a>'),
-    ('<style>body{margin:0;background:#f4f6f7;','<link rel="stylesheet" href="/assets/css/miv-tracking.css"><style>body{margin:0;background:#f4f6f7;')])
+    ('<style>body{margin:0;background:#f4f6f7;','<link rel="stylesheet" href="/assets/css/miv-tracking.css?v=20261201-mobile2"><style>body{margin:0;background:#f4f6f7;')])
 patch('assets/js/miv-shipping.js',[
     ('<button type="button" class="miv-btn miv-btn-secondary" data-edit-invoice="${i.id}">Edit</button>','<button type="button" class="miv-btn miv-btn-secondary" data-edit-invoice="${i.id}">Edit</button><a class="miv-btn miv-btn-secondary" href="/shipments.php?id=${Number(i.id)}">Manage Shipment</a>'),
     (" issuedInvoice=i;$('#invNumber').textContent=i.number;"," issuedInvoice=i;if($('#invoiceShipment'))$('#invoiceShipment').href='/shipments.php?id='+Number(i.id);$('#invNumber').textContent=i.number;")])

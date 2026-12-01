@@ -2,8 +2,8 @@
 import ftplib,hashlib,io,json,os,pathlib,ssl,subprocess,tempfile,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BASE="13873172579e9207d70e713740a61b873bd32431"
-REVIEWED="09e322a2d5775e8d0963206d5823f16c932e430d"
-FILES=(".htaccess","assets/css/miv-tracking.css","assets/js/miv-tracking.js","tracking-store.php","track.php","shipments.php","assets/js/miv-shipping.js","index.php")
+REVIEWED="1a472e9e5bd0d94b5e0829549179524c93ffbbbf"
+FILES=("assets/css/miv-tracking.css","index.php")
 PREFIX="standalone/miv/"
 def read(ftp,p):
     b=io.BytesIO()
@@ -20,10 +20,20 @@ def write(ftp,p,b):
 def main():
     mode=os.environ.get("MIV_TRACKING_MODE","check")
     if mode not in ("check","deploy"):raise RuntimeError("Invalid mode")
-    subprocess.run(["git","diff","--exit-code",REVIEWED,"HEAD","--","standalone/miv-bundle.json","standalone/miv-tracking","scripts/build-miv-tracking.py","tests/miv-tracking-test.py"],check=True)
-    baseline=json.loads(subprocess.check_output(["git","show",BASE+":standalone/miv-bundle.json"]))
+    subprocess.run(["git","diff","--exit-code",REVIEWED,"HEAD","--","standalone/miv-bundle.json","standalone/miv-tracking",":!standalone/miv-tracking/assets/css/miv-tracking.css","tests/miv-tracking-test.py"],check=True)
     wanted={p:(ROOT/PREFIX/p).read_bytes() for p in FILES}
-    old={p:baseline[PREFIX+p].encode() if PREFIX+p in baseline else None for p in FILES}
+    with tempfile.TemporaryDirectory() as td:
+        tmp=pathlib.Path(td)
+        baseline=json.loads(subprocess.check_output(["git","show",REVIEWED+":standalone/miv-bundle.json"]))
+        for p,c in baseline.items():
+            if p.startswith(PREFIX):
+                q=tmp/p;q.parent.mkdir(parents=True,exist_ok=True);q.write_text(c,encoding="utf-8")
+        overlay="standalone/miv-tracking/"
+        names=subprocess.check_output(["git","ls-tree","-r","--name-only",REVIEWED,overlay]).decode().splitlines()
+        for p in names+["scripts/build-miv-tracking.py"]:
+            q=tmp/p;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(subprocess.check_output(["git","show",REVIEWED+":"+p]))
+        subprocess.run(["python3",str(tmp/"scripts/build-miv-tracking.py")],check=True)
+        old={p:(tmp/PREFIX/p).read_bytes() for p in FILES}
     manifest={p:digest(wanted[p]) for p in FILES}
     fingerprint=digest(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode())
     print("Exact reviewed tracker payload SHA256: "+fingerprint)

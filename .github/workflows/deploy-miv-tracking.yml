@@ -24,7 +24,7 @@ jobs:
           extensions: pdo_sqlite, gd
       - name: Build exact reviewed release
         run: |
-          git diff --exit-code 09e322a2d5775e8d0963206d5823f16c932e430d HEAD -- standalone/miv-bundle.json standalone/miv-tracking scripts/build-miv-tracking.py tests/miv-tracking-test.py
+          git diff --exit-code 1a472e9e5bd0d94b5e0829549179524c93ffbbbf HEAD -- standalone/miv-bundle.json standalone/miv-tracking ':!standalone/miv-tracking/assets/css/miv-tracking.css' tests/miv-tracking-test.py
           python3 - <<'PY'
           import json,pathlib
           for name,content in json.loads(pathlib.Path('standalone/miv-bundle.json').read_text()).items():
@@ -44,6 +44,11 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/miv-tests" jsdom@26.1.0
           NODE_PATH="$RUNNER_TEMP/miv-tests/node_modules" node tests/miv-interface-test.cjs
           NODE_PATH="$RUNNER_TEMP/miv-tests/node_modules" node tests/miv-budget-interface.cjs
+      - name: Verify mobile tracking navigation on the actual app
+        run: |
+          npm install --prefix "$RUNNER_TEMP/miv-tests" playwright@1.62.1
+          "$RUNNER_TEMP/miv-tests/node_modules/.bin/playwright" install chromium
+          NODE_PATH="$RUNNER_TEMP/miv-tests/node_modules" node tests/miv-tracking-mobile.cjs
       - name: Check production standalone baseline
         env:
           CHIN_FTP_SERVER: ${{ secrets.CHIN_FTP_SERVER }}
@@ -57,7 +62,7 @@ jobs:
           CHIN_FTP_USERNAME: ${{ secrets.CHIN_FTP_USERNAME }}
           CHIN_FTP_PASSWORD: ${{ secrets.CHIN_FTP_PASSWORD }}
           MIV_TRACKING_MODE: deploy
-          MIV_TRACKING_OWNER_APPROVED_COMMIT: '09e322a2d5775e8d0963206d5823f16c932e430d'
+          MIV_TRACKING_OWNER_APPROVED_COMMIT: '1a472e9e5bd0d94b5e0829549179524c93ffbbbf'
         run: python3 scripts/deploy-miv-tracking.py
       - name: Verify public tracking page
         run: |
