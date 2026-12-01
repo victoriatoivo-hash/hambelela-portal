@@ -35,6 +35,9 @@
    form.elements.material_question.value='Berry Good Times | RSVP v1';
    const title=form.elements.title;if(title&&!title.value)title.value='Berry Good Times | Year-end outing';
    const req=form.elements.required;if(req)req.checked=false;
+   const editor=form.querySelector('#ack-editor');if(editor&&!editor.textContent.trim())editor.textContent='Our year-end outing is at EdenBerry Farm on Saturday, 5 December. Meet at the office by 9:00 am so we can leave together. The outing ends at 1:00 pm. Wear comfy shoes and bring sunscreen and a water bottle. Please select your RSVP choices.';
+   const when=form.elements.scheduled_at,later=form.querySelector('[name=send_mode][value=later]');
+   if(when&&later){later.checked=true;when.value='2026-12-02T08:30';later.dispatchEvent(new Event('change',{bubbles:true}));}
   });preset.className='ack-action secondary';block.append(preset);}
 
  }
