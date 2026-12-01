@@ -1,12 +1,16 @@
 <?php
 declare(strict_types=1);
+if(!defined('BASE_PATH')){http_response_code(404);exit;}
 function mt_schema(): void {
  db()->exec("CREATE TABLE IF NOT EXISTS miv_tracking(invoice_id INTEGER PRIMARY KEY REFERENCES miv_invoices(id),owner_id INTEGER NOT NULL,secret TEXT NOT NULL UNIQUE,paid_on TEXT,paid_cents INTEGER,version INTEGER NOT NULL DEFAULT 1,updated TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS miv_tracking_parcels(id INTEGER PRIMARY KEY AUTOINCREMENT,invoice_id INTEGER NOT NULL REFERENCES miv_tracking(invoice_id),label TEXT NOT NULL,stage TEXT NOT NULL,ship_on TEXT,eta_sa TEXT,eta_na TEXT,delay TEXT,version INTEGER NOT NULL DEFAULT 1,updated TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS miv_tracking_events(id INTEGER PRIMARY KEY AUTOINCREMENT,parcel_id INTEGER NOT NULL REFERENCES miv_tracking_parcels(id),kind TEXT NOT NULL,stage TEXT NOT NULL,day TEXT NOT NULL,note TEXT NOT NULL,before_json TEXT NOT NULL,after_json TEXT NOT NULL,updated TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS miv_tracking_images(id INTEGER PRIMARY KEY AUTOINCREMENT,event_id INTEGER NOT NULL REFERENCES miv_tracking_events(id),content BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS miv_tracking_payments(id INTEGER PRIMARY KEY AUTOINCREMENT,invoice_id INTEGER NOT NULL,paid_on TEXT NOT NULL,cents INTEGER NOT NULL,note TEXT NOT NULL,updated TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS mt_parcel_idx ON miv_tracking_parcels(invoice_id);CREATE INDEX IF NOT EXISTS mt_event_idx ON miv_tracking_events(parcel_id);");
+ CREATE INDEX IF NOT EXISTS mt_parcel_idx ON miv_tracking_parcels(invoice_id);CREATE INDEX IF NOT EXISTS mt_event_idx ON miv_tracking_events(parcel_id);
+ CREATE TABLE IF NOT EXISTS miv_tracking_item_receipts(id INTEGER PRIMARY KEY AUTOINCREMENT,invoice_id INTEGER NOT NULL REFERENCES miv_tracking(invoice_id),line_key TEXT NOT NULL,item_name TEXT NOT NULL,invoice_qty INTEGER NOT NULL,qty INTEGER NOT NULL CHECK(qty<>0),received_on TEXT NOT NULL,updated TEXT NOT NULL,reverses INTEGER UNIQUE REFERENCES miv_tracking_item_receipts(id),note TEXT NOT NULL DEFAULT '');
+ CREATE INDEX IF NOT EXISTS mt_receipts_invoice ON miv_tracking_item_receipts(invoice_id,line_key);
+ CREATE TABLE IF NOT EXISTS miv_tracking_item_allocations(parcel_id INTEGER NOT NULL REFERENCES miv_tracking_parcels(id),line_key TEXT NOT NULL,item_name TEXT NOT NULL,qty INTEGER NOT NULL CHECK(qty>0),PRIMARY KEY(parcel_id,line_key));");
 }
 function mt_stages(): array{return ['awaiting'=>'Awaiting payment confirmation','paid'=>'Payment received','ordered'=>'Order placed','scheduled'=>'Shipping scheduled','shipped'=>'Shipped from China','transit_sa'=>'In transit to South Africa','arrived_sa'=>'Arrived in South Africa','collected_sa'=>'Collected in South Africa','transit_na'=>'In transit to Namibia','border'=>'At border / NamRA customs','cleared'=>'Customs cleared','transit_depot'=>'In transit to depot','depot_collection'=>'Depot collection in progress','ready'=>'Arrived · Contact MIV Shipping','completed'=>'Handed over to customer'];}
 function mt_label(string $s): string{return mt_stages()[$s]??'Shipment update';}
@@ -64,6 +68,7 @@ function mt_save(int $id,int $owner,array $in,array $images=[]): void{
  mt_exec('INSERT INTO miv_tracking_payments(invoice_id,paid_on,cents,note,updated) VALUES(?,?,?,?,?)',[$id,$date,$i['total_cents'],$note,mt_now()]);
  mt_exec("UPDATE miv_tracking_parcels SET stage='paid',version=version+1,updated=? WHERE invoice_id=? AND stage='awaiting'",[mt_now(),$id]);return;
  }
+ if(in_array($a,['receive_item','reverse_item','allocate_items'],true)){mt_save_receiving($i,$t,$in);return;}
  if($a==='parcel'){$rows=mt_parcels($id);if(count($rows)>=25)throw new InvalidArgumentException('Maximum 25 parcels.');$label=mt_text($in['label']??'',100)?:'Parcel '.(count($rows)+1);foreach($rows as $p)if(strcasecmp($p['label'],$label)===0)throw new InvalidArgumentException('Use a unique parcel name.');mt_exec('INSERT INTO miv_tracking_parcels(invoice_id,label,stage,updated) VALUES(?,?,?,?)',[$id,$label,mt_paid($i,$t)?'paid':'awaiting',mt_now()]);return;}
  if($a!=='update'||!mt_paid($i,$t))throw new InvalidArgumentException('Confirm full invoice payment before updating shipments.');
  $p=mt_row('SELECT * FROM miv_tracking_parcels WHERE id=? AND invoice_id=?',[(int)($in['parcel_id']??0),$id]);
@@ -73,6 +78,16 @@ function mt_save(int $id,int $owner,array $in,array $images=[]): void{
  $keys=array_keys(mt_stages());$old=array_search($p['stage'],$keys,true);$new=array_search($in['stage'],$keys,true);
  if($new===false||$old===false||$new<2||$new<=$old)throw new InvalidArgumentException('Choose a later shipment stage.');
  if($new>$old+1&&$note==='')throw new InvalidArgumentException('Explain any skipped stages.');
+ if($old<array_search('shipped',$keys,true)&&$new>=array_search('shipped',$keys,true)){
+  $summary=mt_receiving_summary($i);
+  if($summary['lines']){
+   if($summary['review'])throw new InvalidArgumentException('Review the changed invoice item receipt records before dispatch.');
+   $alloc=mt_allocations((int)$p['id']);
+   if(!$alloc)throw new InvalidArgumentException('Select the received items and quantities in this parcel before marking it shipped.');
+   foreach($alloc as $row){if(!isset($summary['lines'][$row['line_key']]))throw new InvalidArgumentException('Parcel contains a revised invoice line. Review the allocation.');}
+   if($summary['complete']<count($summary['lines'])&&$note==='')throw new InvalidArgumentException('Some items are still outstanding. Explain the partial shipment or remaining items in the update.');
+  }
+ }
  $last=mt_row("SELECT day FROM miv_tracking_events WHERE parcel_id=? AND kind='stage' ORDER BY id DESC LIMIT 1",[$p['id']]);if($day<$t['paid_on']||($last&&$day<$last['day']))throw new InvalidArgumentException('Stage date cannot precede payment or a prior stage.');
  $n['stage']=$in['stage'];if($n['stage']==='completed')$n['delay']=null;
  }elseif($kind==='delay'){if(!$note||$p['stage']==='completed')throw new InvalidArgumentException('Explain the delay on an active shipment.');$n['delay']=$note;}
@@ -93,17 +108,151 @@ function mt_lookup(string $number,string $secret): ?array{
  if(!preg_match('/^MIV-INV-\d{4}-(\d{6,10})$/D',$number,$m)||!preg_match('/^[a-f0-9]{64}$/D',$secret))return null;
  $i=mt_invoice((int)$m[1]);$t=mt_tracker((int)$m[1]);return $i&&$t&&$i['number']===$number&&$i['owner']===(int)$t['owner_id']&&hash_equals($t['secret'],$secret)?[$i,$t]:null;
 }
-function mt_grant(): ?array{$g=$_SESSION['miv_tracking_grant']??null;if(!is_array($g)||($g['expires']??0)<time())return null;$i=mt_invoice((int)$g['id']);$t=mt_tracker((int)$g['id']);return $i&&$t&&$i['owner']===(int)$t['owner_id']&&hash_equals(hash('sha256',$t['secret']),$g['hash'])?[$i,$t]:null;}
+function mt_grant(): ?array{
+ $g=$_SESSION['miv_tracking_grant']??null;if(!is_array($g)||($g['expires']??0)<time())return null;
+ $i=mt_invoice((int)$g['id']);$t=mt_tracker((int)$g['id']);
+ if(!$i||!$t||$i['owner']!==(int)$t['owner_id'])return null;
+ if(($g['public']??false)===true)return [$i,$t,false];
+ return is_string($g['hash']??null)&&hash_equals(hash('sha256',$t['secret']),$g['hash'])?[$i,$t,true]:null;
+}
 function mt_photo(int $photo,int $invoice): void{$r=mt_row('SELECT f.content FROM miv_tracking_images f JOIN miv_tracking_events e ON e.id=f.event_id JOIN miv_tracking_parcels p ON p.id=e.parcel_id WHERE f.id=? AND p.invoice_id=?',[$photo,$invoice]);if(!$r){http_response_code(404);exit;}header('Content-Type: image/jpeg');header('Content-Length: '.strlen($r['content']));echo $r['content'];exit;}
 function mt_display(?string $s): string{return $s?date('j M Y',strtotime($s)):'Not confirmed';}
 function mt_updated(string $s): string{return (new DateTimeImmutable($s))->setTimezone(new DateTimeZone('Africa/Windhoek'))->format('j M Y · H:i');}
-function mt_history(array $p,string $url): void{
+function mt_history(array $p,string $url,bool $private=true): void{
  foreach(mt_events((int)$p['id']) as $e){$title=['stage'=>mt_label($e['stage']),'eta'=>'Expected dates updated','delay'=>'Shipment delayed','resume'=>'Delay resolved','photo'=>'Shipment photos added'][$e['kind']]??'Update';echo '<li><strong>'.h($title).'</strong><small>'.h(mt_display($e['day'])).' · Posted '.h(mt_updated($e['updated'])).'</small>';
- if($e['note'])echo '<p>'.nl2br(h($e['note'])).'</p>';
+ if($private&&$e['note'])echo '<p>'.nl2br(h($e['note'])).'</p>';
  $a=json_decode($e['before_json'],true);$b=json_decode($e['after_json'],true);
  foreach(['ship_on'=>'Expected shipping','eta_sa'=>'South Africa ETA','eta_na'=>'Namibia ETA'] as $k=>$label)if(($a[$k]??null)!==($b[$k]??null))echo '<p>'.h($label).': '.h(mt_display($a[$k]??null)).' → '.h(mt_display($b[$k]??null)).'</p>';
- foreach(mt_rows('SELECT id FROM miv_tracking_images WHERE event_id=? ORDER BY id',[$e['id']]) as $f){$u=$url.(int)$f['id'];echo '<a href="'.h($u).'"><img class="mt-photo" loading="lazy" src="'.h($u).'" alt="Shipment photo"></a>';}echo '</li>';
+ if($private)foreach(mt_rows('SELECT id FROM miv_tracking_images WHERE event_id=? ORDER BY id',[$e['id']]) as $f){$u=$url.(int)$f['id'];echo '<a href="'.h($u).'"><img class="mt-photo" loading="lazy" src="'.h($u).'" alt="Shipment photo"></a>';}echo '</li>';
  }
 }
-function mt_head(string $title): void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>'.h($title).' · MIV Shipping</title><link rel="stylesheet" href="/assets/css/miv-shipping.css"><link rel="stylesheet" href="/assets/css/miv-tracking.css"></head><body><main class="miv-app mt-page">';}
-function mt_foot(): void{echo '</main><script src="/assets/js/miv-tracking.js" defer></script></body></html>';}
+function mt_head(string $title): void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>'.h($title).' · MIV Shipping</title><link rel="stylesheet" href="/assets/css/miv-shipping.css"><link rel="stylesheet" href="/assets/css/miv-tracking.css?v=20261201-receiving2"></head><body><main class="miv-app mt-page">';}
+function mt_foot(): void{echo '</main><script src="/assets/js/miv-tracking.js?v=20261201-receiving2" defer></script></body></html>';}
+
+// Invoice-only lookups expose only the approved, non-identifying shipment summary.
+function mt_public_lookup(string $number): ?array{
+ if(!preg_match('/^MIV-INV-\d{4}-(\d{6,10})$/D',$number,$m))return null;
+ $i=mt_invoice((int)$m[1]);$t=mt_tracker((int)$m[1]);
+ return $i&&$t&&$i['number']===$number&&$i['owner']===(int)$t['owner_id']?[$i,$t]:null;
+}
+function mt_lookup_allowed(): bool{
+ // Limit distinct and repeated lookups per source; no raw IP addresses retained.
+ $key=hash('sha256',(string)($_SERVER['REMOTE_ADDR']??'unknown'));$now=time();$bucket=intdiv($now,600);
+ db()->exec('CREATE TABLE IF NOT EXISTS miv_tracking_lookup_limits (source_hash TEXT NOT NULL,bucket INTEGER NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(source_hash,bucket))');
+ $allowed=false;mt_tx(function()use($key,$bucket,&$allowed){
+  mt_exec('DELETE FROM miv_tracking_lookup_limits WHERE bucket<?',[$bucket-2]);
+  $r=mt_row('SELECT attempts FROM miv_tracking_lookup_limits WHERE source_hash=? AND bucket=?',[$key,$bucket]);
+  if((int)($r['attempts']??0)>=30)return;
+  mt_exec('INSERT INTO miv_tracking_lookup_limits(source_hash,bucket,attempts) VALUES(?,?,1) ON CONFLICT(source_hash,bucket) DO UPDATE SET attempts=attempts+1',[$key,$bucket]);$allowed=true;
+ });return $allowed;
+}
+// Names and quantities are copied from issued invoice lines, never retyped.
+function mt_invoice_lines(array $i): array{
+ $out=[];$seen=[];
+ foreach(($i['items']??[]) as $line){
+  if(!is_array($line)||!is_string($line['name']??null)||trim($line['name'])===''||!is_numeric($line['quantity']??null))continue;
+  $n=(int)$line['quantity'];if($n<1||$n>100000||(float)$n!==(float)$line['quantity'])continue;
+  $base=hash('sha256',json_encode([$line['name'],$n],JSON_THROW_ON_ERROR));$seen[$base]=($seen[$base]??0)+1;$k=hash('sha256',$base.':'.$seen[$base]);
+  $out[$k]=['key'=>$k,'name'=>$line['name'],'qty'=>$n,'received'=>0,'allocated'=>0,'events'=>[],'line'=>count($out)+1];
+ }return $out;
+}
+function mt_allocations(int $parcel): array{return mt_table('miv_tracking_item_allocations')?mt_rows('SELECT * FROM miv_tracking_item_allocations WHERE parcel_id=? ORDER BY line_key',[$parcel]):[];}
+function mt_receiving_summary(array $i): array{
+ $lines=mt_invoice_lines($i);$old=[];$review=false;$complete=0;$received=0;$qty=0;
+ if(mt_table('miv_tracking_item_receipts')){
+  foreach(mt_rows('SELECT * FROM miv_tracking_item_receipts WHERE invoice_id=? ORDER BY id',[$i['id']]) as $e){
+   $k=$e['line_key'];if(isset($lines[$k])){$lines[$k]['received']+=(int)$e['qty'];$lines[$k]['events'][]=$e;}
+   else{if(!isset($old[$k]))$old[$k]=['key'=>$k,'name'=>$e['item_name'],'qty'=>(int)$e['invoice_qty'],'received'=>0,'allocated'=>0,'events'=>[]];$old[$k]['received']+=(int)$e['qty'];$old[$k]['events'][]=$e;}
+  }
+ }
+ if(mt_table('miv_tracking_item_allocations')){
+  foreach(mt_rows('SELECT a.line_key,SUM(a.qty) AS qty FROM miv_tracking_item_allocations a JOIN miv_tracking_parcels p ON p.id=a.parcel_id WHERE p.invoice_id=? GROUP BY a.line_key',[$i['id']]) as $a){
+   if(isset($lines[$a['line_key']]))$lines[$a['line_key']]['allocated']=(int)$a['qty'];else $review=true;
+  }
+ }
+ foreach($lines as $l){$qty+=$l['qty'];$received+=$l['received'];if($l['received']===$l['qty'])$complete++;if($l['received']<0||$l['received']>$l['qty']||$l['allocated']>$l['received'])$review=true;}
+ foreach($old as $l)if($l['received']!==0)$review=true;
+ return ['lines'=>$lines,'old'=>$old,'review'=>$review,'complete'=>$complete,'received'=>$received,'qty'=>$qty];
+}
+function mt_order_started(int $id): bool{
+ $keys=array_keys(mt_stages());foreach(mt_parcels($id) as $p){$n=array_search($p['stage'],$keys,true);if($n!==false&&$n>=2)return true;}return false;
+}
+function mt_save_receiving(array $i,array $t,array $in): void{
+ if(!mt_paid($i,$t)||!mt_order_started($i['id']))throw new InvalidArgumentException('Confirm payment and record Order placed first.');
+ $s=mt_receiving_summary($i);$a=$in['action']??'';
+ if($a==='allocate_items'){
+  $p=mt_row('SELECT * FROM miv_tracking_parcels WHERE id=? AND invoice_id=?',[(int)($in['parcel_id']??0),$i['id']]);
+  if(!$p||(string)($in['version']??'')!==(string)$p['version'])throw new InvalidArgumentException('Parcel changed. Reload before saving.');
+  if(!in_array($p['stage'],['paid','ordered','scheduled'],true))throw new InvalidArgumentException('Dispatched parcel contents cannot be changed.');
+  if($s['review'])throw new InvalidArgumentException('Review unmatched or over-allocated invoice lines first.');
+  $submitted=$in['allocation']??null;if(!is_array($submitted))throw new InvalidArgumentException('Choose parcel contents.');
+  $existing=[];foreach(mt_allocations((int)$p['id']) as $x)$existing[$x['line_key']]=(int)$x['qty'];$new=[];
+  foreach($submitted as $key=>$raw){
+   if(!isset($s['lines'][$key])||!is_scalar($raw)||!preg_match('/^(?:0|[1-9]\d{0,5})$/D',(string)$raw))throw new InvalidArgumentException('Invalid parcel item or quantity.');
+   $n=(int)$raw;$line=$s['lines'][$key];$max=$line['received']-$line['allocated']+($existing[$key]??0);
+   if($n>$max)throw new InvalidArgumentException('Parcel quantity exceeds confirmed, unallocated depot receipts.');
+   if($n)$new[$key]=$n;
+  }
+  mt_exec('DELETE FROM miv_tracking_item_allocations WHERE parcel_id=?',[$p['id']]);
+  foreach($new as $key=>$n)mt_exec('INSERT INTO miv_tracking_item_allocations(parcel_id,line_key,item_name,qty) VALUES(?,?,?,?)',[$p['id'],$key,$s['lines'][$key]['name'],$n]);
+  mt_exec('UPDATE miv_tracking_parcels SET version=version+1,updated=? WHERE id=?',[mt_now(),$p['id']]);return;
+ }
+ $day=mt_date($in['received_on']??'');$note=mt_text($in['note']??'');
+ if($a==='reverse_item'){
+  $r=mt_row('SELECT * FROM miv_tracking_item_receipts WHERE id=? AND invoice_id=? AND qty>0',[(int)($in['receipt_id']??0),$i['id']]);
+  if(!$r||mt_row('SELECT id FROM miv_tracking_item_receipts WHERE reverses=?',[$r['id']]))throw new InvalidArgumentException('Receipt already corrected or unavailable.');
+  if(!$note||$day<$r['received_on'])throw new InvalidArgumentException('Provide a correction reason and valid date.');
+  $l=$s['lines'][$r['line_key']]??$s['old'][$r['line_key']]??null;
+  $allocated=mt_row('SELECT COALESCE(SUM(a.qty),0) AS qty FROM miv_tracking_item_allocations a JOIN miv_tracking_parcels p ON p.id=a.parcel_id WHERE p.invoice_id=? AND a.line_key=?',[$i['id'],$r['line_key']]);
+  if(!$l||$l['received']-(int)$r['qty']<(int)$allocated['qty'])throw new InvalidArgumentException('Remove the unshipped parcel allocation before correcting this receipt. Dispatched contents must remain intact.');
+  mt_exec('INSERT INTO miv_tracking_item_receipts(invoice_id,line_key,item_name,invoice_qty,qty,received_on,updated,reverses,note) VALUES(?,?,?,?,?,?,?,?,?)',[$i['id'],$r['line_key'],$r['item_name'],$r['invoice_qty'],-(int)$r['qty'],$day,mt_now(),$r['id'],$note]);return;
+ }
+ $k=$in['line_key']??'';$raw=$in['quantity']??'';
+ if(!is_string($k)||!isset($s['lines'][$k])||$s['review'])throw new InvalidArgumentException('Invoice item list changed. Review the receipt records first.');
+ $l=$s['lines'][$k];if(!is_scalar($raw)||!preg_match('/^[1-9]\d{0,5}$/D',(string)$raw))throw new InvalidArgumentException('Enter a positive whole-number quantity.');
+ if((string)($in['received_before']??'')!==(string)$l['received'])throw new InvalidArgumentException('Item changed. Reload before recording another receipt.');
+ $n=(int)$raw;if($n>$l['qty']-$l['received'])throw new InvalidArgumentException('Quantity exceeds the outstanding invoice quantity.');
+ $first=mt_row("SELECT MIN(e.day) AS day FROM miv_tracking_events e JOIN miv_tracking_parcels p ON p.id=e.parcel_id WHERE p.invoice_id=? AND e.kind='stage' AND e.stage='ordered'",[$i['id']]);
+ if(($i['service_type']??'goods_delivery')!=='delivery_only'&&($day<$t['paid_on']||(!empty($first['day'])&&$day<$first['day'])))throw new InvalidArgumentException('Receipt date cannot precede payment or order placement.');
+ mt_exec('INSERT INTO miv_tracking_item_receipts(invoice_id,line_key,item_name,invoice_qty,qty,received_on,updated,note) VALUES(?,?,?,?,?,?,?,?)',[$i['id'],$k,$l['name'],$l['qty'],$n,$day,mt_now(),$note]);
+}
+function mt_receipt_history(array $l,bool $owner,bool $private,int $invoice): void{
+ $reversed=[];foreach($l['events'] as $e)if($e['reverses']!==null)$reversed[(int)$e['reverses']]=true;
+ if(!$l['events'])return;echo '<ul class="mt-receipt-history">';
+ foreach($l['events'] as $e){$positive=(int)$e['qty']>0;
+ echo '<li><strong>'.h($positive?'Received '.(int)$e['qty'].' unit(s)':'Receipt corrected: '.abs((int)$e['qty']).' unit(s) removed').'</strong> · '.h(mt_display($e['received_on']));
+ if(isset($reversed[(int)$e['id']]))echo ' (corrected)';
+ if($private&&$e['note'])echo '<p>'.nl2br(h($e['note'])).'</p>';
+ if($owner&&$positive&&!isset($reversed[(int)$e['id']])){
+ echo '<details><summary>Correct receipt</summary><form method="post"><input type="hidden" name="csrf" value="'.h(csrf()).'"><input type="hidden" name="invoice_id" value="'.$invoice.'"><input type="hidden" name="action" value="reverse_item"><input type="hidden" name="receipt_id" value="'.(int)$e['id'].'"><label>Correction date<input type="date" name="received_on" value="'.date('Y-m-d').'" max="'.date('Y-m-d').'" required></label><label>Reason<input name="note" maxlength="600" required></label><button class="miv-btn miv-btn-secondary">Confirm correction</button></form></details>';
+ }echo '</li>';
+ }echo '</ul>';
+}
+function mt_render_receiving(array $i,array $t,bool $owner,bool $private=true): void{
+ $s=mt_receiving_summary($i);if(!$s['lines']&&!$s['old'])return;$started=mt_order_started($i['id']);$can=$owner&&$started&&mt_paid($i,$t);
+ echo '<section class="miv-card mt-receiving" id="china-receiving"><small>CHINA DEPOT · ITEM RECEIVING</small><h2>'.($started?'Order placed · depot receiving':'Invoice items').'</h2><p>Individual items may reach the China depot on different dates. Receipt does not mean an item has been shipped.</p>';
+ if(!$started){echo '<p class="mt-alert">Awaiting order placement confirmation.</p></section>';return;}
+ $count=count($s['lines']);$pct=$s['qty']?max(0,min(100,round($s['received']*100/$s['qty']))):0;
+ echo '<div class="mt-receive-progress"><strong>'.$s['complete'].' of '.$count.' invoice lines fully received</strong><span>'.$s['received'].' of '.$s['qty'].' units confirmed</span><progress max="100" value="'.$pct.'"></progress></div>';
+ if($s['review'])echo '<p class="mt-alert mt-error">Invoice items changed. MIV is reviewing the receipt and parcel records.</p>';
+ foreach($s['lines'] as $l){$remaining=max(0,$l['qty']-$l['received']);$state=$remaining===0?'Received at China depot':($l['received']>0?'Partially received':'Awaiting depot confirmation');
+ echo '<div class="mt-receive-line"><div class="mt-receive-title"><div><strong>'.h($l['name']).'</strong><small>Line '.$l['line'].' · '.$l['received'].' of '.$l['qty'].' received · '.$remaining.' outstanding</small></div><span class="mt-receive-status '.($remaining===0?'is-received':($l['received']?'is-partial':'')).'">'.h($state).'</span></div>';
+ mt_receipt_history($l,$can,$private,$i['id']);
+ if($can&&!$s['review']&&$remaining>0)echo '<form method="post" class="mt-receive-form"><input type="hidden" name="csrf" value="'.h(csrf()).'"><input type="hidden" name="invoice_id" value="'.$i['id'].'"><input type="hidden" name="action" value="receive_item"><input type="hidden" name="line_key" value="'.h($l['key']).'"><input type="hidden" name="received_before" value="'.$l['received'].'"><div class="mt-grid"><label>Quantity received<input type="number" name="quantity" min="1" max="'.$remaining.'" step="1" value="'.$remaining.'" required></label><label>Depot receipt date<input type="date" name="received_on" value="'.date('Y-m-d').'" max="'.date('Y-m-d').'" required></label></div><label>Private-link update (optional)<input name="note" maxlength="600"></label><button class="miv-btn miv-btn-primary">Confirm received at China depot</button></form>';
+ echo '</div>';
+ }
+ if($owner&&$s['old']){echo '<details><summary>Historical receipts for revised invoice lines</summary>';foreach($s['old'] as $l){echo '<div class="mt-receive-line"><strong>'.h($l['name']).'</strong>';mt_receipt_history($l,$can,true,$i['id']);echo '</div>';}echo '</details>';}
+ if(!$s['review'])echo '<p class="mt-alert">'.($count&&$s['complete']===$count?'All invoice items confirmed at the China depot. Shipment arrangements are tracked separately.':'Some invoice items are still outstanding. Received items may be consolidated or shipped separately.').'</p>';
+ echo '</section>';
+}
+function mt_render_allocations(array $i,array $p,bool $owner,bool $paid): void{
+ $s=mt_receiving_summary($i);if(!$s['lines'])return;$alloc=mt_allocations((int)$p['id']);$current=[];foreach($alloc as $a)$current[$a['line_key']]=(int)$a['qty'];
+ echo '<div class="mt-parcel-items"><h3>Items in this parcel</h3>';
+ if($alloc){echo '<ul>';foreach($alloc as $a)echo '<li>'.h($a['item_name']).' · '.(int)$a['qty'].' unit(s)</li>';echo '</ul>';}
+ else echo '<p>Parcel contents have not been confirmed. No individual item is marked as shipped by this parcel.</p>';
+ if($owner&&$paid&&mt_order_started($i['id'])&&!$s['review']&&in_array($p['stage'],['paid','ordered','scheduled'],true)){
+ echo '<form method="post"><input type="hidden" name="csrf" value="'.h(csrf()).'"><input type="hidden" name="invoice_id" value="'.$i['id'].'"><input type="hidden" name="action" value="allocate_items"><input type="hidden" name="parcel_id" value="'.$p['id'].'"><input type="hidden" name="version" value="'.$p['version'].'"><p>Select only confirmed depot receipts being sent in this parcel. Save before marking shipped.</p>';
+ foreach($s['lines'] as $k=>$l){$max=$l['received']-$l['allocated']+($current[$k]??0);echo '<label>'.h($l['name']).' (up to '.$max.' available)<input type="number" name="allocation['.h($k).']" min="0" max="'.$max.'" step="1" value="'.($current[$k]??0).'" required></label>';}
+ echo '<button class="miv-btn miv-btn-secondary">Save parcel contents</button></form>';
+ }echo '</div>';
+}
