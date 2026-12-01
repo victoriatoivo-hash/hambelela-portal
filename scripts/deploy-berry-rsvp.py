@@ -1,5 +1,5 @@
 """Approved delta workflow: pinned baseline, targeted backup, verified writes, rollback."""
-import ftplib, hashlib, io, json, os, subprocess, sys, zipfile, ssl, socket, re
+import ftplib, hashlib, io, json, os, subprocess, sys, zipfile, ssl, socket, re, tempfile
 from pathlib import Path
 
 BASELINE = 'de2df1f3c99584e0400e924715618910e38e4b17'
@@ -9,6 +9,8 @@ NEW_FILES = []
 DEPENDENCIES = []
 DEPENDENCY_HASHES = {}
 REPORT = 'berry-rsvp-report.json'
+SERVICE = 'shared/acknowledgments/Service.php'
+OBSERVED_SERVICE_SHA = '1ac598d389f26016780a75f08342725c4dcc151a035231a1a121a1440df29293'
 BACKUP = 'berry-rsvp-backup.zip'
 def git(*args): return subprocess.check_output(['git',*args])
 def digest(data): return hashlib.sha256(data).hexdigest() if data is not None else None
@@ -43,11 +45,45 @@ try:
         report['state']='inspected'
         sys.exit(0)
     desired={p:git('show',sha+':'+p) for p in FILES}
+    # Only the exact observed newer Service.php is eligible for a surgical merge.
+    # Strict unified-diff context and reverse-application verify unrelated bytes are retained.
+    # No private source is printed or committed.
+    merged_service=False
+    service_before=before[SERVICE]
+    if digest(service_before)==OBSERVED_SERVICE_SHA:
+        delta=git('diff','--no-ext-diff','--binary',BASELINE,sha,'--',SERVICE)
+        if not delta:raise RuntimeError('Missing approved RSVP service delta')
+        with tempfile.TemporaryDirectory() as tmp:
+            target=Path(tmp)/SERVICE;target.parent.mkdir(parents=True,exist_ok=True)
+            target.write_bytes(norm(service_before))
+            def apply(*flags):
+                subprocess.run(['git','apply','--whitespace=nowarn',*flags,'-'],input=delta,cwd=tmp,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            apply('--check');apply()
+            candidate=target.read_bytes()
+            subprocess.run(['php','-l',str(target)],check=True,stdout=subprocess.PIPE)
+            apply('--reverse','--check');apply('--reverse')
+            if target.read_bytes()!=norm(service_before):raise RuntimeError('Reverse verification failed')
+            if b'\r\n' in service_before and service_before.replace(b'\r\n',b'').count(b'\n')==0:
+                candidate=candidate.replace(b'\n',b'\r\n')
+            desired[SERVICE]=candidate
+        merged_service=True
+        report['service_merge']='exact observed source + approved delta, reverse checked'
+        # Discover matching source commit if tracked, without emitting file contents.
+        for commit in git('log','--all','--format=%H','--',SERVICE).decode().splitlines():
+            cp=subprocess.run(['git','show',commit+':'+SERVICE],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+            if cp.returncode==0 and norm(cp.stdout)==norm(service_before):
+                report['matching_service_commit']=commit;break
+        if mode=='deploy':
+            p=Path(SERVICE);original=p.read_bytes()
+            try:
+                p.write_bytes(candidate)
+                subprocess.run(['php','tests/berry-rsvp.php'],check=True)
+            finally:p.write_bytes(original)
     conflicts=[]
     for p,data in before.items():
         baseline=None if p in NEW_FILES else git('show',BASELINES.get(p,BASELINE)+':'+p)
         approved=desired.get(p,baseline)
-        matches=norm(data) in (norm(baseline),norm(approved))
+        matches=norm(data) in (norm(baseline),norm(approved)) or (p==SERVICE and merged_service and digest(data)==OBSERVED_SERVICE_SHA)
         report['hashes'][p]={'live':digest(data),'baseline':digest(baseline),'approved':digest(approved),'matches':matches}
         if not matches: conflicts.append(p)
     if conflicts:
@@ -74,6 +110,8 @@ try:
                     else: put(ftp,p,before[p])
                 elif current!=before[p]: raise RuntimeError('Concurrent change prevents safe rollback: '+p)
             report['state']='rolled-back';raise
+        for p in FILES:
+            if read(ftp,p)!=desired[p]:raise RuntimeError('Final deployed verification failed: '+p)
         report['state']='deployed-and-verified';report['changed']=changed
 finally:
     Path(REPORT).write_text(json.dumps(report,indent=2));print(json.dumps(report));ftp.quit()
