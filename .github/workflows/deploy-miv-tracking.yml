@@ -64,7 +64,7 @@ jobs:
           MIV_TRACKING_MODE: deploy
           MIV_TRACKING_OWNER_APPROVED_COMMIT: '29785815335916679f41ec97943e9ee5704faf08'
         run: python3 scripts/deploy-miv-tracking.py
-      - name: Verify public tracking page
+      - name: Verify public invoice-only tracking page
         run: |
           curl --fail --silent --show-error --max-time 30 https://chin.hambelelaorganic.com/tracking -o /tmp/miv-track.html
           grep -F 'Parcel tracking' /tmp/miv-track.html

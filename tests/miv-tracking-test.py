@@ -45,19 +45,21 @@ with tempfile.TemporaryDirectory() as d:
         db=sqlite3.connect(private/'miv.sqlite')
         def parcel():return db.execute('SELECT id,version FROM miv_tracking_parcels WHERE invoice_id=1 ORDER BY id').fetchone()
         pid,ver=parcel();today=subprocess.check_output(['php','-r',"date_default_timezone_set('Africa/Windhoek');echo date('Y-m-d');"]).decode()
+        import datetime
+        yesterday=(datetime.date.fromisoformat(today)-datetime.timedelta(days=1)).isoformat()
         assert post(1,'update',parcel_id=pid,version=ver,stage='ordered',day=today,note='')[0]==422
         assert post(1,'pay',version=1,total=50000,basis='manual',paid_on=today,payment_note='')[0]==422
-        assert post(1,'pay',version=1,total=50000,basis='manual',paid_on=today,payment_note='Private bank reference',verified='yes')[0]==303
+        assert post(1,'pay',version=1,total=50000,basis='manual',paid_on=yesterday,payment_note='Private bank reference',verified='yes')[0]==303
         def update(photo=None,**fields):
-            pid,ver=parcel();return post(1,'update',photo=photo,parcel_id=pid,version=ver,day=today,note=fields.pop('note',''),**fields)
-        assert update(stage='ordered')[0]==303
+            pid,ver=parcel();return post(1,'update',photo=photo,parcel_id=pid,version=ver,day=fields.pop('day',today),note=fields.pop('note',''),**fields)
+        assert update(stage='ordered',day=yesterday)[0]==303
         status,body,_=req('/shipments.php?id=1',cookie=admin)
         keys=re.findall(rb'name="line_key" value="([a-f0-9]{64})"',body)
         assert len(keys)==2 and b'Confirm received at China depot' in body
         k1,k2=[k.decode() for k in keys]
         def receive(key,qty,before,**kw):return post(1,'receive_item',line_key=key,quantity=qty,received_before=before,received_on=kw.pop('day',today),note=kw.pop('note',''),**kw)
         assert receive(k1,3,0)[0]==422
-        assert receive(k1,1,0)[0]==303
+        assert receive(k1,1,0,day=yesterday)[0]==303
         assert receive(k1,1,0)[0]==422
         assert receive(k1,1,1)[0]==303
         assert receive(k2,2,0,note='PRIVATE RECEIPT NOTE')[0]==303
@@ -106,10 +108,15 @@ with tempfile.TemporaryDirectory() as d:
             assert update(stage=stage)[0]==303,stage
         assert b'Handed over to customer' in req('/track.php',cookie=guest)[1]
         assert post(1,'rotate')[0]==303
-        assert b'Find your shipment' in req('/track.php',cookie=guest)[1]
+        status,body,_=req('/track.php',cookie=guest)
+        assert status==200 and b'id="mtLookup" ' in body and b'SHIPMENT REFERENCE' not in body
+        assert req('/track.php?photo=1',cookie=guest)[0]==404
+        assert req('/tracking',{'csrf':csrf,'number':'MIV-INV-2026-000001'},guest)[0]==303
+        assert b'SHIPMENT REFERENCE' in req('/tracking',cookie=guest)[1]
         assert db.execute('SELECT COUNT(*) FROM miv_invoices').fetchone()[0]==3
         assert db.execute('SELECT COUNT(*) FROM miv_tracking_events').fetchone()[0]==16
         assert db.execute('SELECT SUM(qty) FROM miv_tracking_item_receipts WHERE invoice_id=1').fetchone()[0]==7
+        assert db.execute('SELECT COUNT(DISTINCT received_on) FROM miv_tracking_item_receipts WHERE invoice_id=1').fetchone()[0]==2
         assert db.execute('SELECT SUM(qty) FROM miv_tracking_item_allocations').fetchone()[0]==4
         db.close()
         print('MIV tracking HTTP tests passed: payment, all stages, revised dates, photos, delays, parcels, access boundaries and link rotation')
