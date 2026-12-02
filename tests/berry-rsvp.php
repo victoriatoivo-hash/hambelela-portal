@@ -1,10 +1,29 @@
 <?php
 declare(strict_types=1);
-require __DIR__.'/acknowledgments.php';
+require __DIR__.'/../shared/acknowledgments/Service.php';
 use Hambelela\Acknowledgments\Service as S;
-$db->exec("INSERT INTO ops_employees(id,role_id,full_name,status) VALUES(21,2,'Synthetic Recipient A','active'),(22,2,'Synthetic Recipient B','active'),(23,2,'Synthetic Recipient C','active'),(24,2,'Synthetic Recipient D','active'),(25,3,'Synthetic Excluded','active')");
+function check(bool $value,string $message):void{if(!$value)throw new RuntimeException($message);echo "PASS $message\n";}
+function denied(callable $fn,string $label):void{try{$fn();}catch(DomainException $e){check(true,$label);return;}throw new RuntimeException($label);}
+$dsn=getenv('ACK_TEST_DSN');
+if($dsn!=='mysql:host=127.0.0.1;port=13317;dbname=acknowledgments_test')throw new RuntimeException('Explicit isolated test database required');
+$server=new PDO('mysql:host=127.0.0.1;port=13317','root',getenv('ACK_TEST_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$server->exec('CREATE DATABASE IF NOT EXISTS berry_rsvp_test');
+$db=new PDO('mysql:host=127.0.0.1;port=13317;dbname=berry_rsvp_test','root',getenv('ACK_TEST_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$db->exec('DROP TABLE IF EXISTS portal_ack_material,portal_ack_events,portal_ack_recipients,portal_ack_instructions,ops_employees,ops_roles');
+$db->exec("CREATE TABLE ops_roles(id INT PRIMARY KEY,role_key VARCHAR(40));INSERT INTO ops_roles VALUES(1,'owner_admin'),(2,'front_desk_admin'),(3,'delivery_driver');CREATE TABLE ops_employees(id INT PRIMARY KEY,role_id INT,full_name VARCHAR(190),status VARCHAR(20));INSERT INTO ops_employees VALUES(1,1,'Synthetic Owner','active'),(21,2,'Synthetic Recipient A','active'),(22,2,'Synthetic Recipient B','active'),(23,2,'Synthetic Recipient C','active'),(24,2,'Synthetic Recipient D','active'),(25,3,'Synthetic Excluded','active')");
+$db->exec(file_get_contents(__DIR__.'/../database/acknowledgments.sql'));
+$db->exec(file_get_contents(__DIR__.'/../database/ack-communication.sql'));
 $testNow='2026-12-01 20:00:00';
 $service=new S($db,static function()use(&$testNow){return $testNow;});
+$ordinary=$service->send(1,['request_key'=>S::uuid(),'title'=>'Unrelated normal notice','message_html'=>'<p>Normal instruction</p>','recipients'=>[25],'required'=>true,'notify_immediately'=>false]);
+$normalId=(int)$service->listing(25)['records'][0]['id'];
+$service->respond(25,['request_key'=>S::uuid(),'recipient_id'=>$normalId,'action'=>'acknowledge','understood'=>true],'normal-session');
+check($service->detail(25,$normalId)['status']==='acknowledged','Ordinary acknowledgment remains unchanged');
+$ordinaryQuestion=$service->send(1,['request_key'=>S::uuid(),'title'=>'Unrelated question','message_html'=>'<p>Normal question</p>','question'=>'What changed?','recipients'=>[25],'required'=>false,'notify_immediately'=>false]);
+$questionId=(int)$service->listing(25)['records'][0]['id'];
+$service->respond(25,['request_key'=>S::uuid(),'recipient_id'=>$questionId,'action'=>'answer','message'=>'Ordinary answer'],'normal-session');
+check($service->detail(25,$questionId)['status']==='pending','Ordinary question does not auto-acknowledge');
+$normalBefore=$service->detail(25,$normalId);
 $im=imagecreatetruecolor(10,4);ob_start();imagepng($im);$banner=ob_get_clean();imagedestroy($im);
 $body=['request_key'=>S::uuid(),'title'=>'Synthetic outing','message_html'=>'<p>Testing</p>','question'=>'Berry Good Times | RSVP v1','image'=>base64_encode($banner),'recipients'=>[21,22,23,24],'required'=>false,'notify_immediately'=>true,'send_mode'=>'later','scheduled_at'=>'2026-12-02T08:30'];
 $made=$service->send(1,$body);$iid=$made['instruction_id'];
@@ -36,4 +55,5 @@ denied(fn()=>$service->respond(21,array_replace($answer,['request_key'=>S::uuid(
 check($service->detail(22,(int)$rows[1]['id'])['status']==='pending','Other employees remain independently pending');
 check(str_contains($service->detail(1,$rid)['events'][array_key_last($service->detail(1,$rid)['events'])]['message'],'Drink preference: Apple'),'Owner can read the response');
 $q=$db->prepare("SELECT notification_delivered_at,evidence_recorded_at FROM portal_ack_events WHERE recipient_id=? AND event_type='answer'");$q->execute([$rid]);$e=$q->fetch(PDO::FETCH_ASSOC);check(!empty($e['notification_delivered_at'])&&!empty($e['evidence_recorded_at']),'Private RSVP answer excluded from notification and KPI evidence pipeline');
+check($service->detail(25,$normalId)===$normalBefore,'Unrelated completed acknowledgment retained exactly');
 echo "PASS: scheduled RSVP, exact recipient isolation, private attachment, validation, persistence and duplicate protection.\n";

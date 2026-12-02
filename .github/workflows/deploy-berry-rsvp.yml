@@ -35,12 +35,12 @@ jobs:
         run: |
           php -l shared/acknowledgments/Service.php
           node --check assets/js/ack-communication.js
-          # The RSVP suite includes the existing service fixtures plus exact scheduling and access checks.
+          php tests/acknowledgments.php
           php tests/berry-rsvp.php
           npm install --prefix /tmp/berry-tests jsdom@24
           NODE_PATH=/tmp/berry-tests/node_modules node tests/ack-communication-ui.cjs
           NODE_PATH=/tmp/berry-tests/node_modules node tests/berry-rsvp-ui.cjs
-      - name: Verify live delta using its matching newer service fixtures and publish
+      - name: Verify unrelated baseline failure, focused RSVP on exact live candidate, then publish
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}

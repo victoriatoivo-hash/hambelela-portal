@@ -84,6 +84,13 @@ try:
                 subprocess.run(['git','archive','--format=tar','-o',td+'/base.tar',matched],check=True)
                 root=Path(td)/'source';root.mkdir()
                 subprocess.run(['tar','-xf',td+'/base.tar','-C',str(root)],check=True)
+                # Confirm that the unrelated historical full-suite failure predates the change.
+                baseline_run=subprocess.run(['php','tests/acknowledgments.php'],cwd=root,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+                if baseline_run.returncode:
+                    if b'Opening reads without resolving' not in baseline_run.stdout:
+                        raise RuntimeError('Unmodified live source failed an unexpected regression test')
+                    print('Known baseline-only conversation test failure reproduced; focused RSVP test remains mandatory.')
+                    report['existing_regression']='Opening reads without resolving (unmodified live baseline)'
                 (root/SERVICE).write_bytes(candidate)
                 (root/'tests/berry-rsvp.php').write_bytes(Path('tests/berry-rsvp.php').read_bytes())
                 subprocess.run(['php','tests/berry-rsvp.php'],cwd=root,check=True)

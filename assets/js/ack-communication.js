@@ -38,6 +38,10 @@
    const editor=form.querySelector('#ack-editor');if(editor&&!editor.textContent.trim())editor.textContent='Our year-end outing is at EdenBerry Farm on Saturday, 5 December. Meet at the office by 9:00 am so we can leave together. The outing ends at 1:00 pm. Wear comfy shoes and bring sunscreen and a water bottle. Please select your RSVP choices.';
    const when=form.elements.scheduled_at,later=form.querySelector('[name=send_mode][value=later]');
    if(when&&later){later.checked=true;when.value='2026-12-02T08:30';later.dispatchEvent(new Event('change',{bubbles:true}));}
+   const banner=form.elements.material_image;
+   if(banner){banner.required=true;banner.setAttribute('aria-describedby','berry-banner-help');}
+   let help=block.querySelector('#berry-banner-help');
+   if(!help){help=el('p','Attach the approved private banner, select only the four intended employees, and save the schedule. No poll is sent automatically.');help.id='berry-banner-help';help.className='ack-help';block.append(help);}
   });preset.className='ack-action secondary';block.append(preset);}
 
  }
