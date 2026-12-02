@@ -9,7 +9,7 @@ if(isset($_GET['photo'])){if(!$t){http_response_code(404);exit;}mt_photo((int)$_
 $error='';$notice=$_SESSION['mt_notice']??'';unset($_SESSION['mt_notice']);
 if($_SERVER['REQUEST_METHOD']==='POST'){
  if(!$i||!valid_csrf()){http_response_code(403);$error='Session expired. Reload and try again.';}
- else try{mt_save($id,$owner,$_POST,($_POST['action']??'')==='update'?mt_images($_FILES['photos']??[]):[]);$_SESSION['mt_notice']='Shipment update saved.';header('Location: /shipments.php?id='.$id.(in_array($_POST['action']??'',['receive_item','reverse_item'],true)?'#china-receiving':''),true,303);exit;}
+ else try{mt_save($id,$owner,$_POST,($_POST['action']??'')==='update'?mt_images($_FILES['photos']??[]):[]);$_SESSION['mt_notice']='Shipment update saved.';header('Location: /shipments.php?id='.$id.(in_array($_POST['action']??'',['receive_item','reverse_item','amend_receipt_date'],true)?'#china-receiving':''),true,303);exit;}
  catch(InvalidArgumentException $e){http_response_code(422);$error=$e->getMessage();}catch(Throwable $e){error_log('MIV shipment update failed: '.get_class($e));http_response_code(500);$error='Update failed. No partial update was committed.';}
  $i=mt_invoice($id,$owner);$t=mt_tracker($id);
 }
@@ -37,6 +37,7 @@ mt_head('Shipments');?>
 <section class="miv-card"><div class="miv-card-head"><div><h2><?=h($p['label'])?></h2><p><?=h(mt_label($p['stage']))?> · <?=h(mt_updated($p['updated']))?></p></div></div>
 <div class="mt-dates"><?php foreach(['ship_on'=>'Expected shipping','eta_sa'=>'South Africa ETA','eta_na'=>'Namibia ETA'] as $k=>$label):?><div><small><?=h($label)?></small><strong><?=h(mt_display($p[$k]))?></strong></div><?php endforeach?></div>
 <?php if($p['delay']):?><p class="mt-alert mt-error">Delayed: <?=h($p['delay'])?></p><?php endif?>
+<?php mt_render_history_editor($i,$p,$paid); ?>
 <?php mt_render_allocations($i,$p,true,$paid); ?>
 <?php if($paid):?><form method="post" enctype="multipart/form-data"><?php mt_hidden($id,'update')?><input type="hidden" name="parcel_id" value="<?=$p['id']?>"><input type="hidden" name="version" value="<?=$p['version']?>"><div class="mt-grid"><label>Actual update date<input name="day" type="date" value="<?=date('Y-m-d')?>" max="<?=date('Y-m-d')?>" required></label><?php foreach(['ship_on'=>'Expected shipping','eta_sa'=>'Expected arrival in SA','eta_na'=>'Expected arrival in Namibia'] as $k=>$label):?><label><?=h($label)?><input type="date" name="<?=$k?>" value="<?=h($p[$k]??'')?>"></label><?php endforeach?></div>
 <label>Private-link update / reason for revised dates<textarea name="note" rows="3" maxlength="600"></textarea></label><label>Private shipment photos (up to 4, each under 5 MB)<input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp" multiple></label><h3>Update shipment stage</h3><div class="mt-grid"><?php foreach(mt_stages() as $k=>$label):$n=array_search($k,$keys,true);if($n<2)continue;?><button class="miv-btn <?=$n===$pos+1?'miv-btn-primary':'miv-btn-secondary'?>" name="stage" value="<?=h($k)?>" <?=$n<=$pos?'disabled':''?>><?=$n<=$pos?'✓ ':''?><?=h($label)?></button><?php endforeach?></div>
