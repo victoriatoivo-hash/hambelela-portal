@@ -1,0 +1,59 @@
+name: Restore Berry RSVP automatic employee pop-up
+on:
+  push:
+    branches: [codex/berry-rsvp-approved]
+    paths: [.github/workflows/berry-popup-priority.yml]
+permissions:
+  contents: read
+concurrency:
+  group: production-delta-deployment
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: 'yes'
+        ports: ['13317:3306']
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=3s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, dom, gd
+      - name: Verify released RSVP priority and actual popup behavior
+        env:
+          ACK_TEST_DSN: mysql:host=127.0.0.1;port=13317;dbname=acknowledgments_test
+          ACK_TEST_PASSWORD: ''
+          NODE_PATH: /tmp/berry-popup-tests/node_modules
+        run: |
+          php -l shared/acknowledgments/Service.php
+          node --check assets/js/acknowledgments-popup.js
+          python3 -m py_compile scripts/deploy-berry-popup-priority.py
+          npm install --prefix /tmp/berry-popup-tests jsdom@24
+          php tests/berry-rsvp.php
+          node tests/berry-popup-priority.cjs
+      - name: Apply exact tested patch to live files without changing sent records
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          ACK_TEST_DSN: mysql:host=127.0.0.1;port=13317;dbname=acknowledgments_test
+          ACK_TEST_PASSWORD: ''
+          NODE_PATH: /tmp/berry-popup-tests/node_modules
+        run: python3 scripts/deploy-berry-popup-priority.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: berry-popup-priority-release
+          path: |
+            berry-popup-priority-report.json
+            berry-popup-priority-backup.zip
+          retention-days: 7

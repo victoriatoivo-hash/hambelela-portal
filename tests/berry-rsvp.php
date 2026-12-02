@@ -36,6 +36,12 @@ check(!$service->popup(21)&&!$service->popup(25),'Poll hidden before release and
 denied(fn()=>$service->detail(21,$rid),'Scheduled record and image cannot be opened early');
 $testNow='2026-12-02 08:30:00';$service->releaseDue();
 check($service->popup(21)['question']===$body['question']&&$service->popup(21)['image_type']==='image/png','Poll and private image available after exact scheduled release');
+$another=$service->send(1,['request_key'=>S::uuid(),'title'=>'Newer ordinary notice','message_html'=>'<p>Ordinary</p>','recipients'=>[21],'required'=>true,'notify_immediately'=>true]);
+$otherRid=(int)$service->listing(21)['records'][0]['id'];
+check($otherRid!==$rid,'Separate ordinary notice exists');
+check((int)$service->popup(21,[],$otherRid)['id']===$rid,'Released RSVP takes priority over newer ordinary notice and stale preferred record');
+check((int)$service->popup(21,[$rid])['id']===$otherRid,'Explicit RSVP deferral still respected');
+
 check(!$service->popup(25),'Excluded employee never gets poll');
 denied(fn()=>$service->detail(25,$rid),'Unassigned employee cannot access record or attachment');
 denied(fn()=>$service->detail(22,$rid),'Other recipient cannot see another recipient answers');
@@ -50,7 +56,7 @@ denied(fn()=>$service->respond(21,array_replace($answer,['message'=>json_encode(
 $service->respond(21,$answer,'session');$service->respond(21,$answer,'session');
 $d=$service->detail(21,$rid);$events=array_values(array_filter($d['events'],fn($e)=>$e['event_type']==='answer'));
 check($d['status']==='acknowledged'&&count($events)===1&&str_contains($events[0]['message'],'Dietary notes: Synthetic allergy note'),'Valid choices and optional text saved once');
-check($service->popup(21)===null,'Completed RSVP no longer pops up');
+check((int)$service->popup(21)['id']===$otherRid,'Completed RSVP no longer pops up; ordinary queue continues');
 denied(fn()=>$service->respond(21,array_replace($answer,['request_key'=>S::uuid()]),'session'),'New duplicate response blocked');
 check($service->detail(22,(int)$rows[1]['id'])['status']==='pending','Other employees remain independently pending');
 check(str_contains($service->detail(1,$rid)['events'][array_key_last($service->detail(1,$rid)['events'])]['message'],'Drink preference: Apple'),'Owner can read the response');
