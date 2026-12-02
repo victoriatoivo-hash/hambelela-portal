@@ -2,8 +2,8 @@
 import ftplib,hashlib,io,json,os,pathlib,ssl,subprocess,tempfile,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BASE="13873172579e9207d70e713740a61b873bd32431"
-REVIEWED="29785815335916679f41ec97943e9ee5704faf08"
-FILES=("assets/css/miv-tracking.css","tracking-store.php","shipments.php","track.php","assets/js/miv-tracking.js",".htaccess")
+REVIEWED="389bcd825a75613e226ea348b58d72f794c036da"
+FILES=("assets/css/miv-tracking.css","tracking-store.php","shipments.php","track.php")
 PREFIX="standalone/miv/"
 def read(ftp,p):
     b=io.BytesIO()
@@ -20,7 +20,7 @@ def write(ftp,p,b):
 def main():
     mode=os.environ.get("MIV_TRACKING_MODE","check")
     if mode not in ("check","deploy"):raise RuntimeError("Invalid mode")
-    subprocess.run(["git","diff","--exit-code",REVIEWED,"HEAD","--","standalone/miv-bundle.json","standalone/miv-tracking",":!standalone/miv-tracking/assets/css/miv-tracking.css",":!standalone/miv-tracking/tracking-store.php",":!standalone/miv-tracking/shipments.php",":!standalone/miv-tracking/track.php",":!standalone/miv-tracking/assets/js/miv-tracking.js"],check=True)
+    subprocess.run(["git","diff","--exit-code",REVIEWED,"HEAD","--","standalone/miv-bundle.json","scripts/build-miv-tracking.py","standalone/miv-tracking",":!standalone/miv-tracking/assets/css/miv-tracking.css",":!standalone/miv-tracking/tracking-store.php",":!standalone/miv-tracking/shipments.php",":!standalone/miv-tracking/track.php"],check=True)
     wanted={p:(ROOT/PREFIX/p).read_bytes() for p in FILES}
     with tempfile.TemporaryDirectory() as td:
         tmp=pathlib.Path(td)

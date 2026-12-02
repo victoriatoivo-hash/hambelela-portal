@@ -22,9 +22,9 @@ jobs:
         with:
           php-version: '8.1'
           extensions: pdo_sqlite, gd
-      - name: Build exact reviewed release
+      - name: Build confirmed-only timeline and audited historical amendments
         run: |
-          git diff --exit-code 29785815335916679f41ec97943e9ee5704faf08 HEAD -- standalone/miv-bundle.json standalone/miv-tracking ':!standalone/miv-tracking/assets/css/miv-tracking.css' ':!standalone/miv-tracking/tracking-store.php' ':!standalone/miv-tracking/shipments.php' ':!standalone/miv-tracking/track.php' ':!standalone/miv-tracking/assets/js/miv-tracking.js'
+          git diff --exit-code 389bcd825a75613e226ea348b58d72f794c036da HEAD -- standalone/miv-bundle.json scripts/build-miv-tracking.py standalone/miv-tracking ':!standalone/miv-tracking/assets/css/miv-tracking.css' ':!standalone/miv-tracking/tracking-store.php' ':!standalone/miv-tracking/shipments.php' ':!standalone/miv-tracking/track.php'
           python3 - <<'PY'
           import json,pathlib
           for name,content in json.loads(pathlib.Path('standalone/miv-bundle.json').read_text()).items():
@@ -62,7 +62,7 @@ jobs:
           CHIN_FTP_USERNAME: ${{ secrets.CHIN_FTP_USERNAME }}
           CHIN_FTP_PASSWORD: ${{ secrets.CHIN_FTP_PASSWORD }}
           MIV_TRACKING_MODE: deploy
-          MIV_TRACKING_OWNER_APPROVED_COMMIT: '29785815335916679f41ec97943e9ee5704faf08'
+          MIV_TRACKING_OWNER_APPROVED_COMMIT: '389bcd825a75613e226ea348b58d72f794c036da'
         run: python3 scripts/deploy-miv-tracking.py
       - name: Verify public invoice-only tracking page
         run: |

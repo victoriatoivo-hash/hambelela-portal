@@ -87,7 +87,8 @@ with tempfile.TemporaryDirectory() as d:
         assert b'Parcel tracking' in body and b'name="code"' not in body
         assert req('/tracking',{'csrf':csrf,'number':'MIV-INV-2026-000001'},guest)[0]==303
         status,body,_=req('/tracking',cookie=guest)
-        assert status==200 and b'2 of 2 invoice lines fully received' in body and b'Items in this parcel' in body and b'Scale' in body and b'Bottles' in body
+        assert status==200 and b'Received at China depot' in body and b'Scale' in body and b'Bottles' in body and b'Order placed' in body
+        assert all(x not in body for x in [b'Awaiting depot confirmation',b'Not confirmed',b'2 of 2 invoice lines fully received',b'Items in this parcel',b'Parcel 2'])
         assert b'PRIVATE RECEIPT NOTE' not in body and b'Partial shipment, remaining bottles awaiting depot' not in body and b'Private Name' not in body and b'PRIVATEPHONE' not in body and b'PRIVATEBANK' not in body
         assert req('/track.php?photo=1',cookie=guest)[0]==404
         assert req('/tracking',{'csrf':csrf,'number':'MIV-INV-2026-000003'},guest)[0]==404
@@ -96,7 +97,7 @@ with tempfile.TemporaryDirectory() as d:
         assert req('/track.php',{'csrf':csrf,'number':'MIV-INV-2026-000001','code':secret2},guest)[0]==404
         assert req('/track.php',{'csrf':csrf,'number':'MIV-INV-2026-000001','code':secret},guest)[0]==303
         status,body,_=req('/track.php',cookie=guest)
-        assert status==200 and b'In transit to South Africa' in body and b'14 Jan 2027' in body and b'Parcel 2' in body
+        assert status==200 and b'In transit to South Africa' in body and b'14 Jan 2027' in body and b'Parcel 2' not in body
         assert all(x.encode() not in body for x in ['PRIVATEPHONE','PRIVATEBANK','Private Name','Private bank reference',secret,secret2])
         assert req('/track.php?photo=1')[0]==404
         status,photo,h=req('/track.php?photo=1',cookie=guest);assert status==200 and h.get_content_type()=='image/jpeg' and photo[:2]==b'\xff\xd8'
@@ -118,6 +119,39 @@ with tempfile.TemporaryDirectory() as d:
         assert db.execute('SELECT SUM(qty) FROM miv_tracking_item_receipts WHERE invoice_id=1').fetchone()[0]==7
         assert db.execute('SELECT COUNT(DISTINCT received_on) FROM miv_tracking_item_receipts WHERE invoice_id=1').fetchone()[0]==2
         assert db.execute('SELECT SUM(qty) FROM miv_tracking_item_allocations').fetchone()[0]==4
+        # A legacy shipment was already dispatched before tracking was introduced.
+        oldday=(datetime.date.fromisoformat(today)-datetime.timedelta(days=7)).isoformat()
+        depotday=(datetime.date.fromisoformat(today)-datetime.timedelta(days=5)).isoformat()
+        shipday=(datetime.date.fromisoformat(today)-datetime.timedelta(days=3)).isoformat()
+        moveday=(datetime.date.fromisoformat(today)-datetime.timedelta(days=2)).isoformat()
+        assert post(2,'pay',version=1,total=50000,basis='manual',paid_on=oldday,payment_note='Verified old payment',verified='yes')[0]==303
+        def parcel2():return db.execute('SELECT id,version FROM miv_tracking_parcels WHERE invoice_id=2').fetchone()
+        p2,v2=parcel2()
+        assert post(2,'amend_history',parcel_id=p2,version=v2,current_stage='transit_sa',verified='yes',note='Existing shipment',**{'milestone[ordered]':oldday,'milestone[shipped]':shipday,'milestone[transit_sa]':moveday})[0]==303
+        status,body,_=req('/shipments.php?id=2',cookie=admin)
+        assert b'Amend dates / add existing shipment history' in body
+        legacykeys=[k.decode() for k in re.findall(rb'name="line_key" value="([a-f0-9]{64})"',body)]
+        assert len(legacykeys)==2
+        assert post(2,'receive_item',line_key=legacykeys[0],quantity=2,received_before=0,received_on=depotday,note='Verified depot receipt')[0]==303
+        assert post(2,'receive_item',line_key=legacykeys[1],quantity=2,received_before=0,received_on=depotday)[0]==303
+        p2,v2=parcel2()
+        alloc={'allocation['+legacykeys[0]+']':2,'allocation['+legacykeys[1]+']':2}
+        assert post(2,'historical_allocate',parcel_id=p2,version=v2,verified='yes',note='Verified courier contents',**alloc)[0]==303
+        r2=db.execute('SELECT id FROM miv_tracking_item_receipts WHERE invoice_id=2 ORDER BY id LIMIT 1').fetchone()[0]
+        assert post(2,'amend_receipt_date',receipt_id=r2,previous_day=depotday,received_on=today,note='Impossible after dispatch')[0]==422
+        newdepot=(datetime.date.fromisoformat(depotday)+datetime.timedelta(days=1)).isoformat()
+        assert post(2,'amend_receipt_date',receipt_id=r2,previous_day=depotday,received_on=newdepot,note='Correct supplier timestamp')[0]==303
+        assert db.execute('SELECT old_day,new_day FROM miv_tracking_receipt_date_audit WHERE receipt_id=?',(r2,)).fetchone()==(depotday,newdepot)
+        p2,v2=parcel2()
+        assert post(2,'amend_history',parcel_id=p2,version=v2,current_stage='transit_sa',verified='yes',note='Impossible chronology',**{'milestone[ordered]':today,'milestone[shipped]':shipday,'milestone[transit_sa]':moveday})[0]==422
+        assert post(2,'amend_history',parcel_id=p2,version=v2,current_stage='transit_sa',verified='yes',note='Correct order date',**{'milestone[ordered]':(datetime.date.fromisoformat(oldday)+datetime.timedelta(days=1)).isoformat()})[0]==303
+        assert req('/tracking',{'csrf':csrf,'number':'MIV-INV-2026-000002'},guest)[0]==303
+        status,body,_=req('/tracking',cookie=guest)
+        assert status==200 and b'Order placed' in body and b'Received at China depot' in body and b'Shipped from China' in body and b'In transit to South Africa' in body
+        assert b'Awaiting depot confirmation' not in body and b'Not confirmed' not in body and b'5 outstanding' not in body
+        assert b'Correct supplier timestamp' not in body and b'Correct order date' not in body
+        assert db.execute('SELECT COUNT(*) FROM miv_tracking_events WHERE parcel_id=? AND kind="history"',(p2,)).fetchone()[0]==2
+        assert db.execute('SELECT SUM(qty) FROM miv_tracking_item_receipts WHERE invoice_id=2').fetchone()[0]==4
         db.close()
         print('MIV tracking HTTP tests passed: payment, all stages, revised dates, photos, delays, parcels, access boundaries and link rotation')
     except Exception:

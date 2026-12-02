@@ -90,7 +90,7 @@ function mt_save(int $id,int $owner,array $in,array $images=[]): void{
    if($summary['complete']<count($summary['lines'])&&$note==='')throw new InvalidArgumentException('Some items are still outstanding. Explain the partial shipment or remaining items in the update.');
   }
  }
- $dates=mt_milestone_dates($p);$last=$dates?max($dates):null;if($day<$t['paid_on']||($last&&$day<$last))throw new InvalidArgumentException('Stage date cannot precede payment or a prior confirmed stage.');
+ $dates=mt_milestone_dates($p);unset($dates['scheduled']);$last=$dates?max($dates):null;if($day<$t['paid_on']||($last&&$day<$last))throw new InvalidArgumentException('Stage date cannot precede payment or a prior confirmed stage.');
  $n['stage']=$in['stage'];if($n['stage']==='completed')$n['delay']=null;
  }elseif($kind==='delay'){if(!$note||$p['stage']==='completed')throw new InvalidArgumentException('Explain the delay on an active shipment.');$n['delay']=$note;}
  elseif($kind==='resume'){if(!$p['delay']||!$note)throw new InvalidArgumentException('Explain how the delay was resolved.');$n['delay']=null;}
@@ -383,7 +383,10 @@ function mt_customer_timeline(array $i,array $t,bool $private): void{
   if($has||isset($dates['ordered'])||$p['stage']==='scheduled')$active[]=[$p,$name];
  }
  usort($events,fn($a,$b)=>[$b['day'],$b['rank'],$b['id']]<=>[$a['day'],$a['rank'],$a['id']]);
- echo '<section class="miv-card mt-customer-history"><div class="mt-customer-heading"><small>SHIPMENT PROGRESS</small><h2>'.h($events?$events[0]['title']:'No shipment updates yet').'</h2><p>'.($events?'Confirmed updates from MIV Shipping.':'Updates will appear here once confirmed by MIV Shipping.').'</p></div>';
+ $headline=$events?$events[0]['title']:'No shipment updates yet';
+ $moving=[];foreach($active as [$p,$name]){if(!empty(mt_milestone_dates($p)['shipped'])&&in_array($p['stage'],['shipped','transit_sa','arrived_sa','collected_sa','transit_na','border','cleared','transit_depot','depot_collection'],true))$moving[]=mt_label($p['stage']);}
+ if($moving)$headline=count(array_unique($moving))===1?$moving[0]:'Shipments in progress';
+ echo '<section class="miv-card mt-customer-history"><div class="mt-customer-heading"><small>SHIPMENT PROGRESS</small><h2>'.h($headline).'</h2><p>'.($events?'Confirmed updates from MIV Shipping.':'Updates will appear here once confirmed by MIV Shipping.').'</p></div>';
  foreach($active as [$p,$name]){
   $pos=array_search($p['stage'],array_keys(mt_stages()),true);
   $eta=null;$label='';
