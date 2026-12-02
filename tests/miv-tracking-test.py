@@ -152,6 +152,33 @@ with tempfile.TemporaryDirectory() as d:
         assert b'Correct supplier timestamp' not in body and b'Correct order date' not in body
         assert db.execute('SELECT COUNT(*) FROM miv_tracking_events WHERE parcel_id=? AND kind="history"',(p2,)).fetchone()[0]==2
         assert db.execute('SELECT SUM(qty) FROM miv_tracking_item_receipts WHERE invoice_id=2').fetchone()[0]==4
+        # Customer-only, explicit warehouse proof; prior private media stays private.
+        assert post(2,'warehouse_photo',photo=image,receipt_id=r2,day=today)[0]==422
+        assert post(2,'warehouse_photo',photo=b'invalid',receipt_id=r2,day=today,publish='yes')[0]==422
+        assert post(2,'warehouse_photo',existing_photo=1,receipt_id=r2,day=today,publish='yes')[0]==422
+        assert post(2,'warehouse_photo',photo=image,receipt_id=r2,day=today,publish='yes')[0]==303
+        wid=db.execute('SELECT id FROM miv_tracking_warehouse_photos WHERE invoice_id=2').fetchone()[0]
+        assert post(2,'warehouse_photo',photo=image,receipt_id=r2,day=today,publish='yes')[0]==303
+        assert db.execute('SELECT COUNT(*) FROM miv_tracking_warehouse_photos WHERE invoice_id=2').fetchone()[0]==1
+        status,body,_=req('/tracking',cookie=guest)
+        assert status==200 and b'Warehouse confirmation' in body and b'Open image' in body and b'Download image' in body
+        assert body.find(b'Shipped from China',body.find(b'Tracking history'))<body.find(b'Warehouse confirmation')<body.find(b'Order placed',body.find(b'Tracking history'))
+        url='/tracking?warehouse_photo='+str(wid)
+        assert req(url)[0]==404
+        status,photo,h=req(url,cookie=guest);assert status==200 and photo[:2]==b'\xff\xd8' and h.get_content_type()=='image/jpeg' and h['Content-Disposition'].startswith('inline')
+        status,photo,h=req(url+'&download=1',cookie=guest);assert status==200 and h['Content-Disposition'].startswith('attachment')
+        assert req('/track.php?photo=1',cookie=guest)[0]==404
+        assert req('/tracking',{'csrf':csrf,'number':'MIV-INV-2026-000001'},guest)[0]==303
+        assert req(url,cookie=guest)[0]==404
+        assert req('/shipments.php?id=1&warehouse_photo='+str(wid),cookie=admin)[0]==404
+        assert post(1,'warehouse_photo',existing_photo=1,receipt_id=0,day=yesterday,publish='yes')[0]==303
+        general=db.execute('SELECT id FROM miv_tracking_warehouse_photos WHERE invoice_id=1').fetchone()[0]
+        assert req('/tracking?warehouse_photo='+str(general),cookie=guest)[0]==200
+        assert post(2,'warehouse_withdraw',warehouse_id=wid)[0]==303
+        assert req('/tracking',{'csrf':csrf,'number':'MIV-INV-2026-000002'},guest)[0]==303
+        assert req(url,cookie=guest)[0]==404
+        assert b'Download image' not in req('/tracking',cookie=guest)[1]
+        print('PASS: warehouse confirmation image placement, explicit consent, uploads and existing photos, open/download, invoice isolation, withdrawal and deduplication')
         db.close()
         print('MIV tracking HTTP tests passed: payment, all stages, revised dates, photos, delays, parcels, access boundaries and link rotation')
     except Exception:

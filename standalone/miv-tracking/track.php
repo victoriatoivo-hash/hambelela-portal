@@ -15,6 +15,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
 }
 $g=installed()?mt_grant():null;
 if(isset($_GET['photo'])){if(!$g||empty($g[2])){http_response_code(404);exit;}mt_photo((int)$_GET['photo'],$g[0]['id']);}
+if(isset($_GET['warehouse_photo'])){if(!$g){http_response_code(404);exit;}mt_warehouse_image((int)$_GET['warehouse_photo'],$g[0],$g[1],false,($_GET['download']??'')==='1');}
 mt_head('Track your shipment');?>
 <header class="miv-hero"><div><p>MIV SHIPPING</p><h1>Parcel tracking</h1><span>China → South Africa → Namibia</span></div><div class="miv-hero-rate"><small>Customer portal</small><strong>Tracking</strong></div></header>
 <?php if($error):?><p class="mt-alert mt-error" role="alert"><?=h($error)?></p><?php endif?>

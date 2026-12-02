@@ -11,6 +11,8 @@ function mt_schema(): void {
  CREATE TABLE IF NOT EXISTS miv_tracking_item_receipts(id INTEGER PRIMARY KEY AUTOINCREMENT,invoice_id INTEGER NOT NULL REFERENCES miv_tracking(invoice_id),line_key TEXT NOT NULL,item_name TEXT NOT NULL,invoice_qty INTEGER NOT NULL,qty INTEGER NOT NULL CHECK(qty<>0),received_on TEXT NOT NULL,updated TEXT NOT NULL,reverses INTEGER UNIQUE REFERENCES miv_tracking_item_receipts(id),note TEXT NOT NULL DEFAULT '');
  CREATE INDEX IF NOT EXISTS mt_receipts_invoice ON miv_tracking_item_receipts(invoice_id,line_key);
  CREATE TABLE IF NOT EXISTS miv_tracking_receipt_date_audit(id INTEGER PRIMARY KEY AUTOINCREMENT,receipt_id INTEGER NOT NULL REFERENCES miv_tracking_item_receipts(id),old_day TEXT NOT NULL,new_day TEXT NOT NULL,reason TEXT NOT NULL,updated TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS miv_tracking_warehouse_photos(id INTEGER PRIMARY KEY AUTOINCREMENT,invoice_id INTEGER NOT NULL REFERENCES miv_tracking(invoice_id),receipt_id INTEGER NOT NULL DEFAULT 0,day TEXT NOT NULL,content BLOB NOT NULL,digest TEXT NOT NULL,visible INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL,withdrawn TEXT,UNIQUE(invoice_id,receipt_id,day,digest));
+ CREATE INDEX IF NOT EXISTS mt_warehouse_invoice_idx ON miv_tracking_warehouse_photos(invoice_id,visible);
  CREATE TABLE IF NOT EXISTS miv_tracking_item_allocations(parcel_id INTEGER NOT NULL REFERENCES miv_tracking_parcels(id),line_key TEXT NOT NULL,item_name TEXT NOT NULL,qty INTEGER NOT NULL CHECK(qty>0),PRIMARY KEY(parcel_id,line_key));");
 }
 function mt_stages(): array{return ['awaiting'=>'Awaiting payment confirmation','paid'=>'Payment received','ordered'=>'Order placed','scheduled'=>'Shipping scheduled','shipped'=>'Shipped from China','transit_sa'=>'In transit to South Africa','arrived_sa'=>'Arrived in South Africa','collected_sa'=>'Collected in South Africa','transit_na'=>'In transit to Namibia','border'=>'At border / NamRA customs','cleared'=>'Customs cleared','transit_depot'=>'In transit to depot','depot_collection'=>'Depot collection in progress','ready'=>'Arrived · Contact MIV Shipping','completed'=>'Handed over to customer'];}
@@ -69,6 +71,7 @@ function mt_save(int $id,int $owner,array $in,array $images=[]): void{
  mt_exec('INSERT INTO miv_tracking_payments(invoice_id,paid_on,cents,note,updated) VALUES(?,?,?,?,?)',[$id,$date,$i['total_cents'],$note,mt_now()]);
  mt_exec("UPDATE miv_tracking_parcels SET stage='paid',version=version+1,updated=? WHERE invoice_id=? AND stage='awaiting'",[mt_now(),$id]);return;
  }
+ if($a==='warehouse_photo'||$a==='warehouse_withdraw'){mt_save_warehouse($i,$t,$in,$images);return;}
  if($a==='amend_history'){mt_amend_history($i,$t,$in);return;}
  if(in_array($a,['receive_item','reverse_item','allocate_items','amend_receipt_date','historical_allocate'],true)){mt_save_receiving($i,$t,$in);return;}
  if($a==='parcel'){$rows=mt_parcels($id);if(count($rows)>=25)throw new InvalidArgumentException('Maximum 25 parcels.');$label=mt_text($in['label']??'',100)?:'Parcel '.(count($rows)+1);foreach($rows as $p)if(strcasecmp($p['label'],$label)===0)throw new InvalidArgumentException('Use a unique parcel name.');mt_exec('INSERT INTO miv_tracking_parcels(invoice_id,label,stage,updated) VALUES(?,?,?,?)',[$id,$label,mt_paid($i,$t)?'paid':'awaiting',mt_now()]);return;}
@@ -131,7 +134,7 @@ function mt_history(array $p,string $url,bool $private=true): void{
  if($private)foreach(mt_rows('SELECT id FROM miv_tracking_images WHERE event_id=? ORDER BY id',[$e['id']]) as $f){$u=$url.(int)$f['id'];echo '<a href="'.h($u).'"><img class="mt-photo" loading="lazy" src="'.h($u).'" alt="Shipment photo"></a>';}echo '</li>';
  }
 }
-function mt_head(string $title): void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>'.h($title).' · MIV Shipping</title><link rel="stylesheet" href="/assets/css/miv-shipping.css"><link rel="stylesheet" href="/assets/css/miv-tracking.css?v=20261202-timeline3"></head><body><main class="miv-app mt-page">';}
+function mt_head(string $title): void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>'.h($title).' · MIV Shipping</title><link rel="stylesheet" href="/assets/css/miv-shipping.css"><link rel="stylesheet" href="/assets/css/miv-tracking.css?v=20261202-warehouse4"></head><body><main class="miv-app mt-page">';}
 function mt_foot(): void{echo '</main><script src="/assets/js/miv-tracking.js?v=20261201-receiving2" defer></script></body></html>';}
 
 // Invoice-only lookups expose only the approved, non-identifying shipment summary.
@@ -364,10 +367,13 @@ function mt_customer_timeline(array $i,array $t,bool $private): void{
  $parcels=mt_parcels($i['id']);$events=[];$first=mt_first_order($i['id']);$active=[];$receiptCount=0;
  if($first)$events[]=['day'=>$first,'rank'=>1,'title'=>'Order placed','detail'=>'','parcel'=>'','id'=>0];
  elseif(mt_paid($i,$t))$events[]=['day'=>$t['paid_on'],'rank'=>0,'title'=>'Payment confirmed','detail'=>'','parcel'=>'','id'=>0];
- $summary=mt_receiving_summary($i);
+ $summary=mt_receiving_summary($i);$proofs=mt_warehouse_public($i,$t);$byReceipt=[];$byDay=[];
+ foreach($proofs as $proof){if((int)$proof['receipt_id']>0)$byReceipt[(int)$proof['receipt_id']][]=$proof;else $byDay[$proof['day']][]=$proof;}
  if(!$summary['review'])foreach($summary['lines'] as $line)foreach(mt_active_receipts($line) as $e){
-  $events[]=['day'=>$e['received_on'],'rank'=>2,'title'=>'Received at China depot','detail'=>$line['name'].' · '.(int)$e['qty'].' unit(s)','parcel'=>'','id'=>(int)$e['id'],'note'=>$e['note']];$receiptCount++;
+  $photos=$byReceipt[(int)$e['id']]??[];
+  $events[]=['day'=>$e['received_on'],'rank'=>2,'title'=>'Received at China depot','detail'=>$line['name'].' · '.(int)$e['qty'].' unit(s)','parcel'=>'','id'=>(int)$e['id'],'note'=>$e['note'],'warehouse'=>$photos];$receiptCount++;
  }
+ foreach($byDay as $day=>$photos)$events[]=['day'=>$day,'rank'=>3,'title'=>'Warehouse confirmation','detail'=>'China depot · photo confirmation','parcel'=>'','id'=>(int)$photos[0]['id'],'warehouse'=>$photos];
  foreach($parcels as $index=>$p){
   $dates=mt_milestone_dates($p);$name=count($parcels)>1?($private?$p['label']:'Parcel '.($index+1)):'';
   $has=false;
@@ -401,6 +407,7 @@ function mt_customer_timeline(array $i,array $t,bool $private): void{
   echo '<li'.($index===0?' class="mt-current"':'').'><small>'.h(mt_display($e['day'])).($e['parcel']?' · '.h($e['parcel']):'').'</small><strong>'.h($e['title']).'</strong>';
   if($e['detail'])echo '<p>'.h($e['detail']).'</p>';
   if($private&&!empty($e['note']))echo '<p>'.nl2br(h($e['note'])).'</p>';
+  if(!empty($e['warehouse']))mt_warehouse_gallery($e['warehouse']);
   echo '</li>';
  }echo '</ol>';}
  if($private){
@@ -408,5 +415,87 @@ function mt_customer_timeline(array $i,array $t,bool $private): void{
    if($media){echo '<h3>Shipment photos'.(count($parcels)>1?' · Parcel '.($index+1):'').'</h3>';foreach($media as $f){$url='/track.php?photo='.(int)$f['id'];echo '<a href="'.h($url).'"><img class="mt-photo" loading="lazy" src="'.h($url).'" alt="Shipment photo"></a>';}}
   }
  }
+ echo '</section>';
+}
+
+
+// Explicitly approved warehouse evidence is separate from older private parcel photos.
+function mt_warehouse_rows(int $invoice): array{
+ return mt_table('miv_tracking_warehouse_photos')?mt_rows('SELECT id,invoice_id,receipt_id,day,visible,created,withdrawn FROM miv_tracking_warehouse_photos WHERE invoice_id=? ORDER BY day DESC,id DESC',[$invoice]):[];
+}
+function mt_warehouse_receipts(array $i): array{
+ $summary=mt_receiving_summary($i);$out=[];
+ if(!$summary['review'])foreach($summary['lines'] as $line)foreach(mt_active_receipts($line) as $e)$out[(int)$e['id']]=$e;
+ return $out;
+}
+function mt_warehouse_public(array $i,array $t): array{
+ if(!mt_paid($i,$t)||!mt_first_order($i['id']))return [];
+ $valid=mt_warehouse_receipts($i);$out=[];
+ foreach(mt_warehouse_rows($i['id']) as $r){
+  if(!(int)$r['visible'])continue;
+  if((int)$r['receipt_id']>0){if(!isset($valid[(int)$r['receipt_id']]))continue;$r['day']=$valid[(int)$r['receipt_id']]['received_on'];}
+  $out[]=$r;
+ }
+ return $out;
+}
+function mt_save_warehouse(array $i,array $t,array $in,array $images): void{
+ if(($in['action']??'')==='warehouse_withdraw'){
+  $r=mt_row('SELECT id FROM miv_tracking_warehouse_photos WHERE id=? AND invoice_id=? AND visible=1',[(int)($in['warehouse_id']??0),$i['id']]);
+  if(!$r)throw new InvalidArgumentException('Warehouse photo is unavailable.');
+  mt_exec('UPDATE miv_tracking_warehouse_photos SET visible=0,withdrawn=? WHERE id=?',[mt_now(),$r['id']]);return;
+ }
+ if(!mt_paid($i,$t)||!mt_first_order($i['id']))throw new InvalidArgumentException('Confirm payment and order placement before publishing warehouse evidence.');
+ if(($in['publish']??'')!=='yes')throw new InvalidArgumentException('Confirm the images are suitable for customer tracking before publishing.');
+ $rid=(int)($in['receipt_id']??0);$receipts=mt_warehouse_receipts($i);
+ if($rid!==0){
+  if(!isset($receipts[$rid]))throw new InvalidArgumentException('Select an active receipt for this invoice.');
+  $day=$receipts[$rid]['received_on'];
+ }else{
+  $day=mt_date($in['day']??'');mt_validate_receipt_day($i,$t,$day);
+  if($day<mt_first_order($i['id']))throw new InvalidArgumentException('Warehouse confirmation cannot precede order placement.');
+ }
+ $existing=(int)($in['existing_photo']??0);
+ if($existing){
+  $r=mt_row('SELECT f.content FROM miv_tracking_images f JOIN miv_tracking_events e ON e.id=f.event_id JOIN miv_tracking_parcels p ON p.id=e.parcel_id WHERE f.id=? AND p.invoice_id=?',[$existing,$i['id']]);
+  if(!$r)throw new InvalidArgumentException('The selected photo does not belong to this invoice.');
+  $images[]=$r['content'];
+ }
+ if(!$images||count($images)>4)throw new InvalidArgumentException('Choose one to four warehouse confirmation images.');
+ $q=db()->prepare('INSERT INTO miv_tracking_warehouse_photos(invoice_id,receipt_id,day,content,digest,visible,created) VALUES(?,?,?,?,?,1,?) ON CONFLICT(invoice_id,receipt_id,day,digest) DO NOTHING');
+ foreach($images as $bytes){
+  $hash=hash('sha256',$bytes);
+  $q->bindValue(1,$i['id'],PDO::PARAM_INT);$q->bindValue(2,$rid,PDO::PARAM_INT);$q->bindValue(3,$day);$q->bindValue(4,$bytes,PDO::PARAM_LOB);$q->bindValue(5,$hash);$q->bindValue(6,mt_now());$q->execute();
+ }
+}
+function mt_warehouse_image(int $photo,array $i,array $t,bool $owner=false,bool $download=false): void{
+ if(!mt_table('miv_tracking_warehouse_photos')){http_response_code(404);exit;}
+ if(!$owner){
+  $allowed=array_map('intval',array_column(mt_warehouse_public($i,$t),'id'));
+  if(!in_array($photo,$allowed,true)){http_response_code(404);exit;}
+ }
+ $r=mt_row('SELECT content FROM miv_tracking_warehouse_photos WHERE id=? AND invoice_id=?',[$photo,$i['id']]);
+ if(!$r){http_response_code(404);exit;}
+ header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');header('Content-Type: image/jpeg');
+ header('Content-Disposition: '.($download?'attachment':'inline').'; filename="MIV-warehouse-confirmation-'.$photo.'.jpg"');
+ header('Content-Length: '.strlen($r['content']));echo $r['content'];exit;
+}
+function mt_warehouse_gallery(array $photos,string $base='/tracking?warehouse_photo='): void{
+ echo '<div class="mt-warehouse-gallery" aria-label="Warehouse confirmation images">';
+ foreach($photos as $photo){
+  $url=$base.(int)$photo['id'];
+  echo '<div class="mt-warehouse-image"><a class="mt-warehouse-thumb" href="'.h($url).'" target="_blank" rel="noopener" aria-label="Open warehouse confirmation image"><img loading="lazy" alt="Warehouse confirmation photo" src="'.h($url).'"></a><div class="mt-warehouse-links"><small>Warehouse confirmation</small><a href="'.h($url).'" target="_blank" rel="noopener">Open image</a><a href="'.h($url.'&download=1').'" download>Download image</a></div></div>';
+ }
+ echo '</div>';
+}
+function mt_render_warehouse_admin(array $i,array $t): void{
+ if(!mt_paid($i,$t)||!mt_first_order($i['id']))return;
+ $receipts=mt_warehouse_receipts($i);$saved=mt_warehouse_rows($i['id']);
+ echo '<section class="miv-card" id="warehouse-confirmation"><small>CHINA DEPOT</small><h2>Warehouse confirmation photos</h2><p>Publish a photo beside the warehouse confirmation in the customer timeline. Attach it to a confirmed item receipt or record a dated warehouse confirmation for the shipment.</p><form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="'.h(csrf()).'"><input type="hidden" name="invoice_id" value="'.$i['id'].'"><input type="hidden" name="action" value="warehouse_photo"><label>Attach to<select name="receipt_id"><option value="0">General warehouse confirmation</option>';
+ foreach($receipts as $r)echo '<option value="'.(int)$r['id'].'">'.h($r['item_name'].' · '.(int)$r['qty'].' unit(s) · '.mt_display($r['received_on'])).'</option>';
+ echo '</select></label><label>Actual confirmation date (general confirmation only)<input type="date" name="day" value="'.date('Y-m-d').'" max="'.date('Y-m-d').'"></label><label>Upload warehouse photos (up to 4, 5 MB each)<input type="file" name="photos[]" accept="image/jpeg,image/png,image/webp" multiple></label>';
+ $old=mt_rows('SELECT f.id,e.day,p.label FROM miv_tracking_images f JOIN miv_tracking_events e ON e.id=f.event_id JOIN miv_tracking_parcels p ON p.id=e.parcel_id WHERE p.invoice_id=? ORDER BY f.id DESC',[$i['id']]);
+ if($old){echo '<details><summary>Use an already uploaded photo</summary><p>Review the image before selecting it for customer access.</p>';foreach($old as $r){$url='/shipments.php?id='.$i['id'].'&photo='.(int)$r['id'];echo '<label class="mt-check mt-warehouse-pick"><input type="radio" name="existing_photo" value="'.(int)$r['id'].'"><a href="'.h($url).'" target="_blank" rel="noopener"><img class="mt-photo" src="'.h($url).'" alt="Existing private photo"></a><span>'.h($r['label'].' · '.mt_display($r['day'])).'</span></label>';}echo '<label class="mt-check"><input type="radio" name="existing_photo" value="0" checked> No existing photo selected</label></details>';}
+ echo '<label class="mt-check"><input type="checkbox" name="publish" value="yes" required> I confirm the photo shows only this customer’s goods and has no addresses, personal labels or private details. It may be opened and downloaded via invoice-number tracking.</label><button class="miv-btn miv-btn-primary">Publish warehouse confirmation</button></form>';
+ if($saved){echo '<h3>Published warehouse confirmations</h3>';foreach($saved as $r){$active=(int)$r['visible']===1;$valid=(int)$r['receipt_id']===0||isset($receipts[(int)$r['receipt_id']]);echo '<div class="mt-warehouse-admin-row"><small>'.h(mt_display($receipts[(int)$r['receipt_id']]['received_on']??$r['day'])).' · '.($active&&$valid?'Customer visible':($active?'Receipt no longer active':'Withdrawn')).'</small>';mt_warehouse_gallery([$r],'/shipments.php?id='.$i['id'].'&warehouse_photo=');if($active)echo '<form method="post" data-mt-confirm="Remove this confirmation image from customer tracking?"><input type="hidden" name="csrf" value="'.h(csrf()).'"><input type="hidden" name="invoice_id" value="'.$i['id'].'"><input type="hidden" name="action" value="warehouse_withdraw"><input type="hidden" name="warehouse_id" value="'.(int)$r['id'].'"><button class="miv-btn miv-btn-secondary">Remove from customer view</button></form>';echo '</div>';}}
  echo '</section>';
 }
