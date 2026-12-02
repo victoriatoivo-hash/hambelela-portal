@@ -239,7 +239,8 @@ final class Service
         $exclude=$snoozed?' AND r.id NOT IN ('.implode(',',array_fill(0,count($snoozed),'?')).')':'';
         // Once management has replied, show the conversation instead of a generic instruction.
         $exclude.=" AND NOT EXISTS(SELECT 1 FROM portal_ack_events t WHERE t.recipient_id=r.id AND t.event_type IN ('reply','explained_personally'))";
-        $priority=$prefer>0?'(r.id=?) DESC,':'';
+        // Released outing RSVP takes priority over older unopened notices; explicit snooze still wins.
+        $priority="(COALESCE(m.question,'')='Berry Good Times | RSVP v1') DESC,".($prefer>0?'(r.id=?) DESC,':'');
         $args=array_merge([$actor],$snoozed);if($prefer>0)$args[]=$prefer;
         $rows=$this->rows("SELECT r.id,i.title,i.message_html,i.deadline,i.required,m.question,m.image_type FROM portal_ack_recipients r JOIN portal_ack_instructions i ON i.id=r.instruction_id LEFT JOIN portal_ack_material m ON m.instruction_id=i.id WHERE r.employee_id=? AND r.status='pending' AND i.notify_immediately=1 AND i.release_state='released' AND r.schedule_active=1".$exclude." ORDER BY ".$priority."COALESCE(i.released_at,i.created_at) DESC,r.id DESC LIMIT 1",$args);return $rows[0]??null;
     }

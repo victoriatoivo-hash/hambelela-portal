@@ -2,7 +2,8 @@
 'use strict';
 const script=document.currentScript,base=script.dataset.base||'';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let running=false,refreshAgain=false;
+let running=false,refreshAgain=false,berryPriority=false;
+const isBerry=n=>n?.question==='Berry Good Times | RSVP v1';
 function paintAttention(d){
  if(!d.attention)return;
  const messages=d.attention.private+d.attention.reports,all=messages+d.pending;
@@ -76,12 +77,13 @@ async function pollThread(){
  if(threadRunning||document.hidden)return;
  threadRunning=true;
  try{
-  if(threadDialog?.busy||(!threadDialog&&document.querySelector('dialog[open]')))return;
+  if(threadDialog?.busy||(!threadDialog&&(berryPriority||document.querySelector('dialog[open]'))))return;
   const current=threadDialog;
   const d=await request('clarification_poll'+(current?'&event='+Number(current.turn.event_id):''));
   threadErrors=0;
   if(current){if(!d.turn&&current===threadDialog&&!current.busy)current.dialog.close();return;}
   if(document.hidden||document.querySelector('dialog[open]'))return;
+  if(!d.turn&&d.closure){const modal=document.createElement('dialog');modal.className='hb-portal-notice ack-company-notice';const title=document.createElement('h2'),note=document.createElement('p'),ok=document.createElement('button');title.textContent='Closed by Management';note.textContent=d.closure.title;ok.textContent='Close';ok.className='ack-action';modal.append(title,note,ok);document.body.append(modal);modal.showModal();const dismiss=async()=>{ok.disabled=true;try{await request('closure_seen',{event:d.closure.event_id},d.csrf);modal.close();}catch(e){note.textContent=e.message;ok.disabled=false;}};modal.oncancel=e=>{e.preventDefault();dismiss();};ok.onclick=dismiss;modal.onclose=()=>{modal.remove();scheduleThread(0);};return;}
   if(!d.turn){if(d.chat)responseChat(Number(d.chat.id),d.csrf,!d.chat.completed_at&&Number(d.chat.owner_id)===Number(window.HambelelaPortalUser?.id)?d.chat:null);else if(d.report)reportDialog(d.report.report_id,d.csrf,d.report.message_id,null,d.report.preview);else if(d.assistance)responseChat(Number(d.assistance.topic),d.csrf,null,true);else if(d.answer)answerAlert(d.answer,d.csrf);return;}
   const t=d.turn,r=await request('detail&id='+Number(t.recipient_id));
   const messages=r.events.filter(v=>['clarify','reply','explained_personally'].includes(v.event_type));
@@ -115,6 +117,7 @@ function showThread(t,r,messages,csrf){
  label.hidden=!admin;const primary=button(admin?'Send reply':'I Understand / Acknowledge',true,()=>send(admin?'reply':label.hidden?'acknowledge':'clarify'));
  if(!admin){const again=button('I Still Don’t Understand',false,()=>{label.hidden=false;again.hidden=true;primary.textContent='Send clarification';input.focus();});}
  button(admin?'Respond Later':'View Later',false,()=>send('thread_later'));
+ if(admin)button('End Conversation',false,()=>send('thread_end'));
  form.onsubmit=e=>{e.preventDefault();};dialog.oncancel=e=>{e.preventDefault();if(!state.busy)send('thread_later');};
  dialog.onclose=()=>{dialog.remove();threadDialog=null;window.PortalNoticeGate?.release('ack-thread');window.dispatchEvent(new Event('ack:register-changed'));scheduleThread(0);};
  document.body.append(dialog);dialog.showModal();threadDialog=state;if(admin)window.dispatchEvent(new Event('ack:register-changed'));
@@ -139,9 +142,10 @@ function reportDialog(ref,csrf,alertId=0,employee=null,preview=''){
   if(background)checking=true;else{busy=true;error.textContent='';form.querySelector('button').disabled=true;input.readOnly=true;}
   try{const d=await request(named?'assistance_thread':'report_thread',named?{topic:ref,...body}:{report:ref,...body},csrf);
    if(!dialog.open||ticket!==version||d.unchanged)return;cursor=Number(d.cursor)||0;
-   if(body.dismiss){dialog.close();return;}
+   if(body.dismiss||body.message||body.end){dialog.close();return;}
    hist.replaceChildren();for(const m of d.messages){const p=document.createElement('article'),head=document.createElement('small'),text=document.createElement('p');p.className='ack-report-bubble '+(m.side==='owner'?'is-owner':'');head.textContent=(m.side==='owner'?'You':named?employee:'Anonymous')+' · '+(named?m.created_at:m.submitted_on||'Date not recorded');text.textContent=m.body;p.append(head,text);hist.append(p);}
-   if(body.message){input.value='';key=crypto.randomUUID();}form.hidden=false;footer.replaceChildren();button('Close',()=>dialog.close());hist.scrollTop=hist.scrollHeight;
+   form.hidden=!!d.closed;footer.replaceChildren();dialog.querySelector('h2').textContent=d.closed||'Reference '+ref;
+   button(d.closed?'Close':'Respond Later',()=>dialog.close());if(!d.closed)button('End Conversation',()=>call({end:true,expected:cursor}));hist.scrollTop=hist.scrollHeight;
    window.dispatchEvent(new Event('ack:register-changed'));
   }catch(e){if(!background)error.textContent=e.message;}finally{if(background)checking=false;else{busy=false;input.readOnly=false;form.querySelector('button').disabled=false;}}
  }
@@ -170,10 +174,9 @@ function responseChat(id,csrf,preview=null,assistance=false){
   if(op==='reply'){const msg=input.value.trim();if(!msg){input.reportValidity();input.focus();return;}if(draft!==msg){key=crypto.randomUUID();draft=msg;}Object.assign(body,{message:msg,request_key:key});}
   if(write){busy=true;input.readOnly=true;footer.querySelectorAll('button').forEach(b=>b.disabled=true);}else polling=true;
   try{const r=await request(assistance?'assistance_dialog':'chat_thread',body,csrf);if(!d.open||ticket!==version||r.unchanged)return;
-   if(op==='later'||op==='end'||op==='ack'){d.close();return;}
-   if(op==='reply'){input.value='';key='';draft=null;window.dispatchEvent(new Event('ack:register-changed'));}
+   if(op==='reply'||op==='later'||op==='end'||op==='ack'||(op==='delete_for_me'&&r.removed)){d.close();return;}
    const wasAtBottom=!loaded||hist.scrollHeight-hist.clientHeight-hist.scrollTop<24;
-   last=Number(r.last);closed=r.closed;loaded=true;err.textContent='';find('h2').textContent=closed?r.closure:'Open conversation';
+   last=Number(r.last);closed=r.closed;loaded=true;err.textContent='';find('h2').textContent=closed?r.closure:r.awaiting_owner?'Awaiting Admin Response':'Awaiting Employee Response';
    hist.replaceChildren();for(const m of r.messages){const row=document.createElement('article'),meta=document.createElement('small'),p=document.createElement('p');row.className='ack-report-bubble'+(Number(m.mine)?' is-owner':'');meta.textContent=(Number(m.mine)?'You':m.sender)+' · '+m.created_at;p.textContent=m.body;row.append(meta,p);hist.append(row);}
    f.hidden=closed;footer.replaceChildren();
    const meta=find('[data-closed-meta]');meta.hidden=!closed;meta.textContent=closed?'Closed by '+r.closed_by+' · '+r.closed_at:'';
@@ -182,6 +185,7 @@ function responseChat(id,csrf,preview=null,assistance=false){
     if(!r.owner&&r.can_ack)button('Acknowledge',()=>finish('ack')).className='ack-action ack-conversation-ack';
     button(r.owner?'Send Reply':'Reply',()=>act('reply')).className='ack-action';
     button('Respond Later',leave);if(r.owner)button('End Conversation',()=>finish('end')).className='ack-action ack-conversation-end';}
+   if(r.can_remove===true)button('Delete chat',()=>{if(window.confirm('Remove this chat from your inbox only? The employee keeps the conversation. A new reply will bring it back.'+(input.value.trim()?' Your unsent draft will be discarded.':'')))act('delete_for_me');});
    if(wasAtBottom)hist.scrollTop=hist.scrollHeight;
   }catch(e){if(ticket===version){err.textContent=e.message;if(!loaded){footer.replaceChildren();button('Retry',()=>act('open'));button('Close',()=>d.close());}}}
   finally{if(write){busy=false;input.readOnly=false;footer.querySelectorAll('button').forEach(b=>b.disabled=false);}else polling=false;}
@@ -213,7 +217,7 @@ function answerAlert(a,csrf){
  area.replaceChildren();const original=document.createElement('div');original.className='ack-preview';original.innerHTML=r.message_html;area.append(original);
  const log=document.createElement('div');log.className='ack-report-history';area.append(log);
  for(const m of r.events){const p=document.createElement('article');p.className='ack-report-bubble'+(Number(m.actor_id)===Number(r.sender_id)?' is-owner':'');p.textContent=(m.actor_name||'Employee')+' · '+m.created_at+' — '+m.message;log.append(p);}
- const composer=document.createElement('div');area.append(composer);window.AckCommunication?.controls(composer,r,csrf,false,true,show);window.dispatchEvent(new Event('ack:register-changed'));
+ const composer=document.createElement('div');area.append(composer);window.AckCommunication?.controls(composer,r,csrf,false,true,()=>{dialog.close();window.dispatchEvent(new Event('ack:register-changed'));});window.dispatchEvent(new Event('ack:register-changed'));
  }catch(e){error.textContent=e.message;}finally{open.disabled=false;}}
  open.onclick=show;later.onclick=async()=>{try{if(!read)await seen(true);dialog.close();}catch(e){error.textContent=e.message;}};
  dialog.oncancel=e=>{e.preventDefault();later.click();};dialog.onclose=()=>{dialog.remove();gate?.release('ack-answer');scheduleThread(0);};document.body.append(dialog);dialog.showModal();
@@ -254,8 +258,10 @@ async function check(){
   const d=await request('popup');
   paintAttention(d);
   if(!d.notice)openNotice(d.session,0);
-  const prefer=d.notice&&!location.pathname.includes('/apps/acknowledgments/')?openNotice(d.session):0;
-  if(!prefer&&d.private_prompt&&!document.hidden&&!document.querySelector('dialog[open]')){
+  const snoozed=readReminders(d.session);
+  berryPriority=isBerry(d.notice)&&!snoozed[d.notice.id];
+  const prefer=d.notice&&!berryPriority&&!location.pathname.includes('/apps/acknowledgments/')?openNotice(d.session):0;
+  if(!berryPriority&&!prefer&&d.private_prompt&&!document.hidden&&!document.querySelector('dialog[open]')){
    const gate=window.PortalNoticeGate;
    if(gate&&!gate.acquire('private-assistance'))return;
    let opened=false;
@@ -266,20 +272,26 @@ async function check(){
     }
    }finally{if(!opened)gate?.release('private-assistance');}
   }
-  if(!d.notice||location.pathname.includes('/apps/acknowledgments/')||document.querySelector('dialog[open]'))return;
+  if(!d.notice||(!berryPriority&&location.pathname.includes('/apps/acknowledgments/'))||document.querySelector('dialog[open]'))return;
   let n=d.notice;
-  const snoozed=readReminders(d.session);
   if(snoozed[n.id]||(prefer&&prefer!==Number(n.id))){
    n=(await request('popup_alternative',{snoozed:Object.keys(snoozed).map(Number),prefer},d.csrf)).notice;
    if(!n||Number(n.id)!==prefer)openNotice(d.session,0);
    if(n&&snoozed[n.id])return;
   }
   if(!n||document.hidden||document.querySelector('dialog[open]'))return;
+  berryPriority=isBerry(n)&&!snoozed[n.id];
+  if(berryPriority&&!window.AckCommunication?.popup)return;
   if(window.PortalNoticeGate&&!window.PortalNoticeGate.acquire('acknowledgments'))return;
   const dialog=document.createElement('dialog');dialog.className='hb-ack-popup hb-portal-notice hb-notice-modal ack-company-notice';dialog.dataset.module='hr';dialog.setAttribute('aria-labelledby','ack-popup-title');
   // message_html is sanitized by the same server service used by the details view.
   dialog.innerHTML='<p class="hb-ack-eyebrow ack-notice-brand"><span class="ack-notice-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5v17h14V4h-3M9 2h6v4H9zM8 13l3 3 5-6" stroke-width="1.6"/></svg></span>Company notice</p><h2 id="ack-popup-title">'+(n.required?'Please review your instruction':'Company Instruction')+'</h2><h3>'+esc(n.title)+'</h3><div class="ack-preview">'+n.message_html+'</div>'+(n.deadline?'<p class="ack-help">Deadline (Namibia): '+esc(n.deadline)+'</p>':'')+'<form><label class="ack-check"><input type="checkbox" name="understood"><span>I have read and understood this instruction.</span></label><label class="ack-question" hidden>Your question<textarea name="message" maxlength="6000" placeholder="Which part needs explaining?"></textarea></label><p role="alert"></p><footer><button class="ack-action" type="submit" disabled>Acknowledge</button><button class="ack-action secondary" type="button" data-clarify>I Don’t Understand</button><button class="ack-action secondary" type="button" data-later>Remind Me Later</button></footer></form>';
-  window.AckCommunication?.popup(dialog,n,d.csrf);document.body.append(dialog);dialog.showModal();openNotice(d.session,n.id);
+  // Attach cleanup before rendering, so a failed enhancement never leaves an invisible dialog or a held gate.
+  try{
+   window.AckCommunication?.popup(dialog,n,d.csrf);
+   if(isBerry(n)&&!dialog.querySelector('.ack-berry-card'))throw Error('RSVP form unavailable');
+   document.body.append(dialog);dialog.showModal();openNotice(d.session,n.id);
+  }catch(error){dialog.remove();window.PortalNoticeGate?.release('acknowledgments');throw error;}
   const form=dialog.querySelector('form'),submit=form.querySelector('[type=submit]'),understood=form.elements.understood,question=form.querySelector('.ack-question'),message=form.elements.message,error=form.querySelector('[role=alert]');
   let saving=false,action='acknowledge',key=crypto.randomUUID();
   understood.onchange=()=>{submit.disabled=saving||!understood.checked;};
@@ -298,10 +310,13 @@ async function check(){
    }catch(e){error.textContent=e.message;}finally{saving=false;submit.disabled=action==='acknowledge'&&!understood.checked;}
   };
   dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();else remindLater(d.session,n.id);});
-  dialog.addEventListener('close',()=>{openNotice(d.session,0);dialog.remove();window.PortalNoticeGate?.release('acknowledgments');check();});
- }catch(e){window.PortalNoticeGate?.release('acknowledgments');/* Leave the existing notification centre available on network failure. */}finally{running=false;if(refreshAgain){refreshAgain=false;check();}}
+  dialog.addEventListener('close',()=>{berryPriority=false;openNotice(d.session,0);dialog.remove();window.PortalNoticeGate?.release('acknowledgments');check();});
+ }catch(e){berryPriority=false;window.PortalNoticeGate?.release('acknowledgments');/* Leave the existing notification centre available on network failure. */}finally{running=false;if(refreshAgain){refreshAgain=false;check();}}
 }
 window.addEventListener('ack:attention-changed',()=>{if(running)refreshAgain=true;else check();});
 window.addEventListener('portal:notice-closed',check);
-check();setInterval(check,60000);document.addEventListener('visibilitychange',check);
+// Keep the existing queue, but promptly discover released RSVP notices when an employee is active.
+check();setInterval(check,15000);document.addEventListener('visibilitychange',check);
+window.addEventListener('focus',check);window.addEventListener('pageshow',check);
+document.addEventListener('close',()=>{if(running)refreshAgain=true;else setTimeout(check,0);},true);
 })();
