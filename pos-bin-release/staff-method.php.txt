@@ -1,0 +1,16 @@
+    public static function order_bin_sync($operation, $id, $tag) {
+        if (!self::verified_actor()) return new WP_Error('hpos_staff_required','Sign in to the POS first.');
+        if (!in_array($operation, ['prepare','rollback'], true)) return new WP_Error('hpos_bin_action','Invalid Bin action.');
+        $r = wp_remote_post(self::PORTAL.'/pos-order-bin.php', [
+            'timeout'=>15,'redirection'=>0,'sslverify'=>true,'limit_response_size'=>8192,
+            'headers'=>['Content-Type'=>'application/json'],
+            'body'=>wp_json_encode(['operation'=>$operation,'order_id'=>(int)$id,'tag'=>$tag,'token'=>self::$session['token']])
+        ]);
+        if (is_wp_error($r)) return new WP_Error('hpos_bin_sync','Live Orders did not confirm the Bin change. Please retry Delete.');
+        $data = json_decode(wp_remote_retrieve_body($r), true);
+        if (wp_remote_retrieve_response_code($r) !== 200 || !is_array($data) || empty($data['ok'])
+            || (int)($data['order_id'] ?? 0) !== (int)$id || ($data['operation'] ?? '') !== $operation)
+            return new WP_Error('hpos_bin_sync', is_array($data) && !empty($data['message']) ? $data['message'] : 'Live Orders could not confirm the Bin change. Nothing was deleted from the website.');
+        return $data;
+    }
+
