@@ -1,0 +1,78 @@
+name: Deploy invoice-linked MIV tracker
+on:
+  push:
+    branches: ['miv/customer-shipment-tracking']
+    paths: ['.github/workflows/deploy-miv-tracking.yml']
+permissions:
+  contents: read
+concurrency:
+  group: standalone-chin
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/miv/customer-shipment-tracking'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: pdo_sqlite, gd
+      - name: Build warehouse photo confirmations and customer download links
+        run: |
+          git diff --exit-code b360a3c41e58acc8555f84ab4eeec40c61aeb53e HEAD -- standalone/miv-bundle.json scripts/build-miv-tracking.py standalone/miv-tracking ':!standalone/miv-tracking/assets/css/miv-tracking.css' ':!standalone/miv-tracking/tracking-store.php' ':!standalone/miv-tracking/shipments.php' ':!standalone/miv-tracking/track.php'
+          python3 - <<'PY'
+          import json,pathlib
+          for name,content in json.loads(pathlib.Path('standalone/miv-bundle.json').read_text()).items():
+              path=pathlib.Path(name)
+              assert str(path).startswith(('standalone/miv/','tests/')) and '..' not in path.parts
+              path.parent.mkdir(parents=True,exist_ok=True)
+              path.write_text(content)
+          PY
+          python3 scripts/build-miv-tracking.py
+          for f in standalone/miv/{shipments,track,tracking-store,index}.php; do php -l "$f"; done
+          node --check standalone/miv/assets/js/miv-tracking.js
+          python3 -m py_compile scripts/deploy-miv-tracking.py
+      - name: Verify existing app and complete tracker flow
+        run: |
+          python3 tests/miv-standalone-test.py
+          python3 tests/miv-tracking-test.py
+          npm install --prefix "$RUNNER_TEMP/miv-tests" jsdom@26.1.0
+          NODE_PATH="$RUNNER_TEMP/miv-tests/node_modules" node tests/miv-interface-test.cjs
+          NODE_PATH="$RUNNER_TEMP/miv-tests/node_modules" node tests/miv-budget-interface.cjs
+      - name: Verify mobile tracking navigation on the actual app
+        run: |
+          npm install --prefix "$RUNNER_TEMP/miv-tests" playwright@1.62.1
+          "$RUNNER_TEMP/miv-tests/node_modules/.bin/playwright" install chromium
+          NODE_PATH="$RUNNER_TEMP/miv-tests/node_modules" node tests/miv-tracking-mobile.cjs
+      - name: Check production standalone baseline
+        env:
+          CHIN_FTP_SERVER: ${{ secrets.CHIN_FTP_SERVER }}
+          CHIN_FTP_USERNAME: ${{ secrets.CHIN_FTP_USERNAME }}
+          CHIN_FTP_PASSWORD: ${{ secrets.CHIN_FTP_PASSWORD }}
+          MIV_TRACKING_MODE: check
+        run: python3 scripts/deploy-miv-tracking.py
+      - name: Publish owner-approved tracker
+        env:
+          CHIN_FTP_SERVER: ${{ secrets.CHIN_FTP_SERVER }}
+          CHIN_FTP_USERNAME: ${{ secrets.CHIN_FTP_USERNAME }}
+          CHIN_FTP_PASSWORD: ${{ secrets.CHIN_FTP_PASSWORD }}
+          MIV_TRACKING_MODE: deploy
+          MIV_TRACKING_OWNER_APPROVED_COMMIT: 'b360a3c41e58acc8555f84ab4eeec40c61aeb53e'
+        run: python3 scripts/deploy-miv-tracking.py
+      - name: Verify public invoice-only tracking page
+        run: |
+          curl --fail --silent --show-error --max-time 30 https://chin.hambelelaorganic.com/tracking -o /tmp/miv-track.html
+          grep -F 'Parcel tracking' /tmp/miv-track.html
+          grep -F 'Invoice number' /tmp/miv-track.html
+          ! grep -F 'name="code"' /tmp/miv-track.html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: miv-tracking-release-${{ github.run_id }}
+          path: miv-tracking-deployment-report.json
+          if-no-files-found: warn
