@@ -1,0 +1,57 @@
+    /** Move to the recoverable WooCommerce Bin, coordinated with Live Orders. */
+    public static function trash_order($req) {
+        global $wpdb;
+        $actor = class_exists('Hambelela_POS_Staff') ? Hambelela_POS_Staff::verified_actor() : null;
+        if (!$actor) return new WP_REST_Response(['error'=>'Sign in to the POS with your employee profile.'], 401);
+        $id = absint($req->get_param('id'));
+        if (!$id || (string)$req->get_param('confirm_order_id') !== (string)$id)
+            return new WP_REST_Response(['error'=>'Confirm the order before moving it to the Bin.'], 400);
+        if (!defined('EMPTY_TRASH_DAYS') || EMPTY_TRASH_DAYS <= 0)
+            return new WP_REST_Response(['error'=>'The website Bin is disabled. Nothing was deleted.'], 409);
+        $lock = 'hpos-pending-'.substr(hash('sha256', DB_NAME.$wpdb->prefix),0,40);
+        if ((int)$wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s,10)', $lock)) !== 1)
+            return new WP_REST_Response(['error'=>'Another order is being saved. Please retry.'], 409);
+        $prepared = false; $tag = ''; $trashed = false;
+        try {
+            clean_post_cache($id);
+            $order = wc_get_order($id);
+            if (!$order || !($order instanceof WC_Order) || $order->get_type() !== 'shop_order')
+                return new WP_REST_Response(['error'=>'Order not found. Refresh the order list.'], 404);
+            $trashed = $order->has_status('trash');
+            $tag = (string)$order->get_meta('_hpos_bin_operation', true);
+            if (!preg_match('/^[a-f0-9]{32}$/D', $tag)) {
+                $tag = bin2hex(random_bytes(16));
+                $order->update_meta_data('_hpos_bin_operation', $tag);
+                $order->save_meta_data();
+            }
+            $result = Hambelela_POS_Staff::order_bin_sync('prepare', $id, $tag);
+            if (is_wp_error($result)) return new WP_REST_Response(['error'=>$result->get_error_message()], 409);
+            $prepared = true;
+            if (!$trashed) {
+                $order->update_meta_data('_hpos_bin_actor', ['employee_id'=>(int)$actor['employee_id'],'name'=>$actor['name'],'at'=>current_time('mysql')]);
+                $order->save_meta_data();
+                $order->add_order_note('Moved to the Bin from POS by '.$actor['name'].' (employee #'.(int)$actor['employee_id'].'). No refund issued.');
+                $order->delete(false);
+                clean_post_cache($id);
+                $check = wc_get_order($id);
+                $trashed = $check && $check->has_status('trash');
+                if (!$trashed) throw new RuntimeException('The website could not move this order to the Bin.');
+            }
+            wc_delete_shop_order_transients($id);
+            return new WP_REST_Response(['ok'=>true,'id'=>$id,'status'=>'trash','live_orders'=>'trash']);
+        } catch (Throwable $e) {
+            clean_post_cache($id);
+            $check = wc_get_order($id);
+            if ($prepared && $check && $check->has_status('trash'))
+                return new WP_REST_Response(['ok'=>true,'id'=>$id,'status'=>'trash','live_orders'=>'trash']);
+            $message = 'Could not move the order to the Bin. Please retry.';
+            if ($prepared) {
+                $rollback = Hambelela_POS_Staff::order_bin_sync('rollback', $id, $tag);
+                if (is_wp_error($rollback)) $message = 'Website deletion failed; Live Orders is paused for this order. Retry Delete to finish, or ask the owner to restore it from Live Orders Bin.';
+            }
+            return new WP_REST_Response(['error'=>$message], 409);
+        } finally {
+            $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $lock));
+        }
+    }
+
