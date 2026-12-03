@@ -1,0 +1,25 @@
+name: Test POS order Bin (no deployment)
+on:
+  push:
+    branches: [codex/pos-order-bin-20261203]
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: pdo_sqlite
+      - run: |
+          php -l pos-bin-release/pos-order-bin.php
+          php pos-bin-release/test-native.php
+          php pos-bin-release/test-native.php 0
+          python3 pos-bin-release/test-portal.py
+          node --check pos-bin-release/ui-method.js
+          node pos-bin-release/test-ui.cjs
