@@ -27,17 +27,20 @@ try{
             catch(PDOException $error){if($error->getCode()!=='42S02')throw $error;$result[$key]=null;}
         }
     }
-    if('__RELEASE_MODE__'==='deploy'){
-        require BASE_PATH.'/shared/delivery/AccountingService.php';
-        require BASE_PATH.'/shared/delivery/CashbookHistory.php';
+    if('__RELEASE_MODE__'==='schema'){
         $migration=base64_decode('__MIGRATION_SQL__',true);
         if(hash('sha256',$migration)!=='__MIGRATION_HASH__')throw new RuntimeException('Unexpected migration');
         foreach(explode(';',$migration) as $sql)if(trim($sql)!=='')$db->exec($sql);
+    }
+    if('__RELEASE_MODE__'==='deploy'){
+        require BASE_PATH.'/shared/delivery/AccountingService.php';
+        require BASE_PATH.'/shared/delivery/CashbookHistory.php';
         \Hambelela\Delivery\CashbookHistory::load($db);
         $book=new \Hambelela\Delivery\Cashbook($db);
         $today=(new DateTimeImmutable('now',new DateTimeZone('Africa/Windhoek')))->format('Y-m-d');
         $book->sheet('2026-12-01',$today,1,1);
         $book->pendingCount();
+        $result['bookkeeping_to_review']=count($book->historicalSources());
         $result['imported_receipts']=(int)$db->query('SELECT COUNT(*) FROM delivery_cashbook_receipts WHERE source_receipt_id IS NOT NULL')->fetchColumn();
         $result['paid_expenses']=(int)$db->query('SELECT COUNT(*) FROM delivery_expenses e JOIN delivery_cashbook_start b ON b.id=1 WHERE e.paid=1 AND e.paid_at>=b.started_at AND e.paid_at<=b.activated_at')->fetchColumn();
     }

@@ -34,3 +34,20 @@ CREATE TABLE IF NOT EXISTS delivery_cashbook_expense_log (
  recorded_at DATETIME NOT NULL,
  FOREIGN KEY(expense_id) REFERENCES delivery_expenses(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS delivery_cashbook_bookkeeping_fees (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ bookkeeping_id BIGINT UNSIGNED NOT NULL,
+ delivery_id BIGINT UNSIGNED NULL,
+ order_reference VARCHAR(190) NOT NULL,
+ amount_cents BIGINT UNSIGNED NOT NULL,
+ received_at DATETIME NOT NULL,
+ confirmed_at DATETIME NOT NULL,
+ confirmed_by INT NOT NULL,
+ source_reviewed TINYINT NOT NULL,
+ UNIQUE KEY bookkeeping_fee_reference(bookkeeping_id,order_reference),
+ KEY bookkeeping_delivery(delivery_id),
+ FOREIGN KEY(delivery_id) REFERENCES delivery_jobs(id),
+ FOREIGN KEY(confirmed_by) REFERENCES ops_employees(id),
+ CHECK(amount_cents>0 OR source_reviewed=1)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

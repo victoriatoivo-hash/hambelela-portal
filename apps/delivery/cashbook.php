@@ -42,6 +42,8 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         $service=new AccountingService(db());
         $uuid=(string)($_POST['uuid']??'');
         switch($_POST['action']??''){
+            case 'skip_bookkeeping':
+            case 'bookkeeping_fee':$service->confirmBookkeepingFee($actor,$uuid,$_POST);break;
             case 'receive':$service->receiveFee($actor,$uuid,$_POST);break;
             case 'opening':$service->openingCash($actor,$uuid,(string)($_POST['amount']??''));break;
             case 'expense':$service->expense($actor,$uuid,[
@@ -68,6 +70,7 @@ $fields=static function(string $action)use($h){
 $pageLink=static function($pending,$history)use($from,$to,$h){return '?'.$h(http_build_query(['from'=>$from,'to'=>$to,'pending_page'=>$pending,'history_page'=>$history]));};
 if($partner){require_once BASE_PATH.'/shared/delivery/PartnerShell.php';\Hambelela\Delivery\PartnerShell::begin($cashbookPartner,true);}
 else{require_once BASE_PATH.'/shared/delivery/PortalShell.php';\Hambelela\Delivery\PortalShell::begin(false,false,true);}
+$sources=$partner?[]:$reader->historicalSources();
 $b=$sheet['balance'];
 $icon=static function(string $name):string {
     $paths=[
@@ -85,7 +88,7 @@ $icon=static function(string $name):string {
 <header class="ledger-top"><div class="book-heading-group"><div class="book-title-row"><span class="book-page-icon"><?=$icon('book')?></span><h1>Delivery cashbook</h1></div><p class="ledger-subtitle">Delivery fees received, driver expenses and cash on hand.</p></div><a class="cashbook-link" href="<?=$partner?'workspace.php':'../operations/bookkeeping.php'?>"><?=$partner?'Delivery workspace':'Back to Bookkeeping'?></a></header>
 <?php if($saved):?><p role="status">Cashbook entry recorded.</p><?php endif;?>
 <?php if($error!==''):?><p role="alert" class="form-error"><?=$h($error)?></p><?php endif;?>
-<div data-cashbook-sheet data-revision="<?=$h(hash('sha256',serialize($sheet)))?>">
+<div data-cashbook-sheet data-revision="<?=$h(hash('sha256',serialize([$sheet,$sources])))?>">
 <section class="stat-grid" aria-label="Cash statement">
 <?php foreach([
     ['Cash in',$money($b['cash_in']),'down','Money received in period'],
@@ -102,6 +105,20 @@ $icon=static function(string $name):string {
 <?php if(!$sheet['fees']):?><p class="cashbook-empty">No outstanding delivery fees.</p><?php else:?><div class="ledger-board"><table><thead><tr class="ledger-header"><th>Order number</th><th>Source</th><th>Delivery date</th><th>Delivery status</th><th>Delivery fee</th><th>Received</th><th>Pending</th><?php if(!$partner):?><th>Cash received</th><?php endif;?></tr></thead><tbody>
 <?php foreach(array_slice($sheet['fees'],0,50) as $j): $remaining=$j['fee']-$j['received'];?><tr><td><?=$h($j['reference'])?></td><td><?=$h($j['source'])?></td><td><?=$h($j['scheduled_date'])?></td><td><?=$h(str_replace('_',' ',$j['status']))?><?=$j['fee_payer']==='already_paid'?' · paid on invoice':''?></td><td><?=$money($j['fee'])?></td><td><?=$money($j['received'])?></td><td><?=$money($remaining)?></td>
 <?php if(!$partner):?><td><details><summary>Confirm receipt</summary><form method="post"><?php $fields('receive');?><input type="hidden" name="delivery_id" value="<?=(int)$j['id']?>"><input type="hidden" name="remaining" value="<?=(int)$remaining?>"><label class="bk-field">Amount actually received (N$)<input name="amount" type="number" min=".01" max="<?=number_format($remaining/100,2,'.','')?>" step=".01" required></label><label class="bk-field">Received at (Namibia time, blank for now)<input type="datetime-local" min="2026-12-01T00:00" name="effective_time"></label><label class="bk-field">Note (required for a short payment)<input name="note" maxlength="500"></label><button class="bk-side-button">Confirm money received</button></form></details></td><?php endif;?></tr><?php endforeach;?></tbody></table></div><?php endif;?>
+<?php if($sources):?>
+<details class="past-bookkeeping"><summary>Review past Bookkeeping receipts (<?=count($sources)?>)</summary>
+<p>These cash-in entries mention delivery. Confirm only the fee paid into the driver fund. Each confirmation keeps the original Bookkeeping date.</p>
+<div class="ledger-board"><table><thead><tr><th>Bookkeeping entry</th><th>Original date</th><th>Cash in</th><th>Unallocated</th><th>Delivery fee</th></tr></thead><tbody>
+<?php foreach($sources as $source):?><tr><td>#<?=(int)$source['id']?> · <?=$h($source['description'])?><?php if(!empty($source['notes'])):?><small><?=$h($source['notes'])?></small><?php endif;?><small><?=$h($source['created_by_name'])?></small></td><td><?=$h($source['transaction_date'])?></td><td><?=$money($source['source_cents'])?></td><td><?=$money($source['available'])?></td><td>
+<details><summary>Confirm delivery portion</summary><form method="post"><?php $fields('bookkeeping_fee');?>
+<input type="hidden" name="source_id" value="<?=(int)$source['id']?>"><input type="hidden" name="available" value="<?=(int)$source['available']?>">
+<label class="bk-field">Order or delivery reference<input name="order_reference" maxlength="190"></label>
+<label><input type="checkbox" value="1" name="no_job"> No matching portal delivery</label>
+<label class="bk-field">Delivery fee received (N$)<input required type="number" min=".01" max="<?=number_format($source['available']/100,2,'.','')?>" step=".01" name="amount"></label>
+<label><input type="checkbox" name="reviewed" value="1" checked> This accounts for all delivery fees on this Bookkeeping entry</label>
+<button class="bk-side-button">Confirm historical fee</button></form>
+<form method="post"><?php $fields('skip_bookkeeping');?><input type="hidden" name="source_id" value="<?=(int)$source['id']?>"><input type="hidden" name="available" value="<?=(int)$source['available']?>"><button>No delivery fee in remaining amount</button></form></details></td></tr><?php endforeach;?></tbody></table></div></details>
+<?php endif;?>
 <?php if($pp>1):?><a href="<?=$pageLink($pp-1,$hp)?>#pending">Previous deliveries</a><?php endif;?> <?php if(count($sheet['fees'])>50):?><a href="<?=$pageLink($pp+1,$hp)?>#pending">Next deliveries</a><?php endif;?></section>
 <section class="day-group" id="entries"><header class="cashbook-section"><h2 class="day-name">Cash entries</h2><span class="day-count">Namibia time</span></header>
 <?php if(!$partner):?><details><summary>Record money out</summary><form method="post" class="cashbook-tools"><?php $fields('expense');?><label class="bk-field">Category<select name="category"><option value="Fuel">Petrol / fuel</option><option>Airtime / Data</option><option>Bike Maintenance</option><option>Repair</option><option>Parking</option><option>Other</option></select></label><label class="bk-field">Amount paid (N$)<input name="amount" type="number" required min=".01" step=".01"></label><label class="bk-field">Paid at (Namibia time, blank for now)<input type="datetime-local" min="2026-12-01T00:00" name="effective_time"></label><label class="bk-field">What was it for?<input name="description" required maxlength="2000"></label><button class="bk-side-button">Record money out</button></form></details><?php endif;?>

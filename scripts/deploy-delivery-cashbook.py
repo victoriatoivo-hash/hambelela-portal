@@ -17,7 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BASE='6dc004ba75a108975eed29275a3f11988d21c59e'
+BASE='cbdc77932aabd96cd8adf94c3f7902697cbfb182'
 FILES=(
     'shared/delivery/Cashbook.php','shared/delivery/CashbookHistory.php',
     'assets/css/delivery-cashbook.css','assets/css/delivery-cashbook-reminder.css','assets/js/delivery-cashbook.js','assets/js/delivery-cashbook-reminder.js',
@@ -64,7 +64,7 @@ def replace(path,expected,data):
 def merge(path,live):
     target=Path(path).read_bytes()
     if live==target:return target
-    base_object='320a1444bc2fd4c5ed6b3d0b5be5a56e9da2b7ec' if path=='shared/delivery/PortalShell.php' else BASE+':'+path
+    base_object=BASE+':'+path
     old=subprocess.run(['git','show',base_object],capture_output=True)
     if old.returncode:
         if live is not None:raise RuntimeError('Existing unrelated file '+path)
@@ -115,6 +115,7 @@ try:
     if conflicts:raise RuntimeError('Unresolved live changes: '+', '.join(conflicts))
     db_check('preflight')
     if MODE=='deploy':
+        db_check('schema')
         for path in FILES:
             if path=='apps/delivery/cashbook.php':db_check('deploy')
             if before[path]!=after[path]:

@@ -75,6 +75,20 @@ try{
     ok((bool)array_filter($historical,static function($m){return $m['stamp']==='2026-12-01 09:20:00' && $m['logged_at']>$m['stamp'] && $m['amount']==3000;}),'backdated receipt preserves actual receipt time and posting time');
     ok((bool)array_filter($historical,static function($m){return $m['stamp']==='2026-12-01 10:00:00' && $m['amount']==-500;}),'backdated petrol belongs to the correct statement date');
     denied(function(){Cashbook::effectiveTime('2026-11-30T23:59');},'dates before 1 December are rejected');
+    $db->exec("CREATE TABLE ops_cash_book_entries(id INT PRIMARY KEY,description TEXT,notes TEXT,created_by_name VARCHAR(190),transaction_date DATETIME,archived_at DATETIME,status VARCHAR(40),source VARCHAR(80),transaction_type VARCHAR(40),cash_in DECIMAL(12,2));
+        INSERT INTO ops_cash_book_entries VALUES(10,'Driver fee and goods','Order WC-43','Front','2026-12-01 11:00:00',NULL,'active','manual_cash_entry','cash_in',140),
+          (11,'Stock purchase','','Front','2026-12-01 12:00:00',NULL,'active','manual_cash_entry','cash_in',90)");
+    ok(count($r->historicalSources())===1,'only relevant historical cash-in records appear for review');
+    denied(function()use($w,$front){$w->confirmBookkeepingFee($front,uuid(),['source_id'=>10,'available'=>14000,'order_reference'=>'WC-43','amount'=>'40']);},'a previously confirmed delivery cannot be paid twice through Bookkeeping');
+    $db->exec("UPDATE delivery_jobs SET fee_order_component_cents=9000,fee_cents=9000 WHERE id=3");
+    $request=uuid();$source=['source_id'=>10,'available'=>14000,'order_reference'=>'WC-43','amount'=>'40'];
+    $linked=$w->confirmBookkeepingFee($front,$request,$source);
+    ok($w->confirmBookkeepingFee($front,$request,$source)===$linked && !$report()['fees'] && (int)$r->historicalSources()[0]['available']===10000,'confirm only the delivery portion, clear its pending order, and preserve the product remainder');
+    denied(function()use($w,$front){$w->receiveFee($front,uuid(),['delivery_id'=>3,'remaining'=>4000,'amount'=>'40']);},'normal receipt entry also respects confirmed Bookkeeping fees');
+    $historic=$r->sheet('2026-12-01','2026-12-01',1,1)['history'];
+    ok((bool)array_filter($historic,static function($m){return $m['kind']==3 && $m['amount']==4000 && $m['stamp']==='2026-12-01 09:00:00';}),'Bookkeeping amount carries its original date through to the statement');
+    $w->confirmBookkeepingFee($front,uuid(),['source_id'=>10,'available'=>10000,'action'=>'skip_bookkeeping']);
+    ok(!$r->historicalSources() && count($r->sheet('2026-12-01','2026-12-01',1,1)['history'])===count($historic),'reviewed product remainder clears without a cash movement');
     $access=new PartnerAccess($db);$access->install();
     $db->exec("
         INSERT INTO delivery_partner_access(user_id,role_key) VALUES(1,'partner_admin'),(2,'partner_admin')");

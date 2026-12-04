@@ -30,10 +30,27 @@ final class Cashbook
         return $query->fetchAll(\PDO::FETCH_ASSOC);
     }
 
+    public const SOURCE_ROWS=" FROM ops_cash_book_entries k CROSS JOIN delivery_cashbook_start b
+        WHERE b.id=1 AND k.transaction_date>='2026-12-01' AND k.transaction_date<=DATE_ADD(b.activated_at,INTERVAL 2 HOUR)
+        AND k.archived_at IS NULL AND COALESCE(k.status,'active')='active' AND k.cash_in>0
+        AND COALESCE(k.transaction_type,'')<>'opening_balance' AND COALESCE(k.source,'')<>'opening_balance'
+        AND NOT EXISTS(SELECT 1 FROM delivery_cashbook_bookkeeping_fees f WHERE f.bookkeeping_id=k.id AND f.source_reviewed=1)
+        AND LOWER(CONCAT_WS(' ',k.description,k.notes)) REGEXP 'deliver|driver|tedlaser'";
+
+    public function historicalSources():array
+    {
+        return $this->rows("SELECT k.id,k.description,k.notes,k.created_by_name,k.transaction_date,ROUND(k.cash_in*100) source_cents,
+            ROUND(k.cash_in*100)-COALESCE((SELECT SUM(f.amount_cents) FROM delivery_cashbook_bookkeeping_fees f WHERE f.bookkeeping_id=k.id),0) available"
+            .self::SOURCE_ROWS." HAVING available>0 ORDER BY k.transaction_date,k.id");
+    }
+
+    public const RECEIPTS="SELECT delivery_id,amount_cents FROM delivery_cashbook_receipts
+        UNION ALL SELECT delivery_id,amount_cents FROM delivery_cashbook_bookkeeping_fees WHERE delivery_id IS NOT NULL";
+
     private const JOBS=" FROM delivery_jobs j CROSS JOIN delivery_cashbook_start b
         LEFT JOIN ops_orders o ON o.id=j.order_id
         LEFT JOIN delivery_partners p ON p.id=j.partner_id
-        LEFT JOIN (SELECT delivery_id,SUM(amount_cents) received FROM delivery_cashbook_receipts GROUP BY delivery_id) r ON r.delivery_id=j.id
+        LEFT JOIN (SELECT delivery_id,SUM(amount_cents) received FROM (".self::RECEIPTS.") fee_rows GROUP BY delivery_id) r ON r.delivery_id=j.id
         WHERE b.id=1 AND ".self::ELIGIBLE." AND ".self::FEE.">COALESCE(r.received,0)";
 
     public function pendingCount():int
@@ -47,6 +64,8 @@ final class Cashbook
     private const MOVEMENTS="SELECT c.received_at stamp,c.recorded_at logged_at,1 kind,c.id,c.order_reference reference,
             c.amount_cents amount,c.employee_id,c.note description
         FROM delivery_cashbook_receipts c
+        UNION ALL SELECT f.received_at,f.confirmed_at,3,f.id,f.order_reference,f.amount_cents,f.confirmed_by,
+            CONCAT('Delivery fee from Bookkeeping #',f.bookkeeping_id) FROM delivery_cashbook_bookkeeping_fees f WHERE f.amount_cents>0
         UNION ALL SELECT b.started_at,b.opened_at,0,b.id,'Opening float',b.opening_cents,b.opened_by,'Opening cash counted'
             FROM delivery_cashbook_start b WHERE b.opened_at IS NOT NULL
         UNION ALL SELECT IF(l.reversal_of IS NULL,x.paid_at,x.reversed_at),IF(l.reversal_of IS NULL,COALESCE(d.recorded_at,x.paid_at),x.reversed_at),2,l.id,x.category,-l.amount_cents,l.employee_id,
