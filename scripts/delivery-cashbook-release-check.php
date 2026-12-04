@@ -15,6 +15,11 @@ try{
     $result=['ok'=>true];
     if('__RELEASE_MODE__'==='preflight'){
         // Return counts only. Keep cash values, notes and customer references inside the portal.
+        $columns=$db->query("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema=DATABASE()
+            AND ((table_name='ops_orders' AND column_name IN ('shipping_total','shipping_tax_total'))
+            OR (table_name='delivery_jobs' AND column_name IN ('additional_delivery','customer_name'))
+            OR (table_name='ops_cash_book_entries' AND column_name IN ('recorded_by','created_by_user_id','created_by_name','cash_out'))) ORDER BY table_name,column_name");
+        $result['source_columns']=$columns->fetchAll(PDO::FETCH_NUM);
         $checks=[
             'confirmed_allocations'=>"SELECT COUNT(*) FROM delivery_cash_handovers WHERE state='confirmed' AND received_at>='2026-11-30 22:00:00'",
             'driver_records'=>"SELECT COUNT(*) FROM delivery_driver_handovers WHERE created_at>='2026-11-30 22:00:00'",
