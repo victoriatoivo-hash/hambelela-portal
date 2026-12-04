@@ -22,6 +22,22 @@ try{
             'partner_fee_settlements'=>"SELECT COUNT(*) FROM delivery_ledger WHERE account='fee_received' AND event_key LIKE 'settlement:%' AND created_at>='2026-12-01'",
             'bookkeeping_cash_candidates'=>"SELECT COUNT(*) FROM ops_cash_book_entries WHERE transaction_date>='2026-12-01' AND cash_in>0 AND LOWER(CONCAT_WS(' ',description,notes)) REGEXP 'deliver|driver|tedlaser'",
         ];
+        // Identify payout wording without exporting free text or financial records.
+        $rows=$db->query("SELECT transaction_date,description,notes,(cash_out=520) sample FROM ops_cash_book_entries
+            WHERE transaction_date>='2026-12-01' AND transaction_date<'2026-12-05' AND archived_at IS NULL
+              AND COALESCE(status,'active')='active' AND cash_out>0
+              AND (cash_out=520 OR LOWER(CONCAT_WS(' ',description,notes)) REGEXP 'deliver|driver|moses|rider|courier')");
+        $result['payout_labels']=[];
+        foreach($rows as $row){
+            $words=[];
+            foreach(['description','notes'] as $field){
+                preg_match_all('/[a-z]+/',strtolower((string)$row[$field]),$tokens);
+                $vocabulary=explode(' ','total delivery deliveries out cash driver drivers moses courier payout fees fee for transfer fuel petrol collection transport payment paid money handover bike goods deposit daily fund funds rider received sent to from');
+                $words[$field]=implode(' ',array_intersect($tokens[0],$vocabulary));
+            }
+            $result['payout_labels'][]=[$row['transaction_date']<'2026-12-04'?'history':'cutover',(bool)$row['sample'],$words];
+        }
+        $result['already_confirmed_historical_fees']=(int)$db->query("SELECT (SELECT COUNT(*) FROM delivery_cashbook_receipts WHERE received_at<'2026-12-03 22:00:00')+(SELECT COUNT(*) FROM delivery_cashbook_bookkeeping_fees WHERE amount_cents>0 AND received_at<'2026-12-03 22:00:00')")->fetchColumn();
         foreach($checks as $key=>$sql){
             try{$result[$key]=(int)$db->query($sql)->fetchColumn();}
             catch(PDOException $error){if($error->getCode()!=='42S02')throw $error;$result[$key]=null;}
