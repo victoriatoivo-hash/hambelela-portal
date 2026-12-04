@@ -2,6 +2,7 @@
 declare(strict_types=1);require __DIR__.'/bootstrap.php';
 try{$deliveryActor=$partnerAuth->actor($_SESSION['partner']);if(($deliveryActor['role']??'')!=='partner_admin')throw new DomainException();}catch(Throwable $e){http_response_code(403);exit('Administrator access required.');}
 $access=new \Hambelela\Delivery\PartnerAccess(db());
+$deliveryActor['cashbook_view']=$access->isCashbookViewer($deliveryActor);
 try{$deliveryActor['can_issue_admin_password']=$access->canIssueAdminPassword($deliveryActor);}catch(Throwable $e){$deliveryActor['can_issue_admin_password']=false;error_log('Tedlaser password delegation unavailable: '.get_class($e));}
 require_once BASE_PATH.'/shared/delivery/PartnerShell.php';\Hambelela\Delivery\PartnerShell::begin($deliveryActor);
 if(isset($_GET['admin-access'])){

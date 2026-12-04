@@ -1,0 +1,40 @@
+@font-face {
+    font-family: Jost;
+    src: url('../fonts/jost-variable.woff2') format('woff2');
+    font-weight: 100 900;
+    font-display: swap;
+}
+.delivery-cashbook {min-width:0;}
+body[data-delivery-cashbook] :is(#ess-main.workspace, .delivery-content, .delivery-main) {width:100%; max-width:none; min-width:0;}
+body[data-delivery-cashbook] #ess-main.workspace {padding-inline:clamp(10px,1vw,18px);}
+.cashbook-partner .delivery-main {margin:0; padding:16px clamp(10px,1vw,18px);}
+.delivery-cashbook #pending {background:#fff; border-color:#d7ddce;}
+.delivery-cashbook #pending .cashbook-section {background:#fff; border-inline-start:3px solid #788957;}
+.delivery-cashbook #pending .day-name {color:#455236;}
+.delivery-cashbook #pending th {color:#405135; background:#edf1e7;}
+.delivery-cashbook #pending td {background:#fff;}
+.delivery-cashbook #pending tr:hover td {background:#f5f7f1;}
+.delivery-cashbook #pending td small {margin-top:3px; color:#525e4d; font-weight:400;}
+.delivery-cashbook #pending summary {color:#a62026; text-decoration:underline; text-underline-offset:2px;}
+.delivery-cashbook #pending .bk-side-button {background:#526641; border-color:#526641;}
+.delivery-cashbook #pending .bk-side-button:hover {background:#405332;}
+.delivery-cashbook #pending summary:hover {color:#79151b;}
+.delivery-cashbook .cashbook-link, .delivery-cashbook summary, .delivery-cashbook .day-group > a {color:var(--book-700); font-size:12px; font-weight:500; cursor:pointer;}
+.delivery-cashbook .cashbook-tools {display:flex; align-items:end; flex-wrap:wrap; gap:10px; margin:0 0 16px;}
+.delivery-cashbook .cashbook-section {display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:12px 16px; min-height:52px;}
+.delivery-cashbook .cashbook-section h2 {margin:0;}
+.delivery-cashbook .ledger-board table {width:100%; min-width:780px; border-collapse:collapse; color:var(--text-primary); font-variant-numeric:tabular-nums;}
+.delivery-cashbook .ledger-board :is(td,th) {border:1px solid #DAE4EB; border-bottom-color:var(--border-soft); padding:8px 10px; height:42px; font-size:11px; text-align:left; vertical-align:middle;}
+.delivery-cashbook .ledger-board th {height:38px; background:var(--book-50); color:var(--book-800); font-size:9px; font-weight:500; letter-spacing:.045em; text-transform:uppercase;}
+.delivery-cashbook .ledger-board tr:hover td {background:var(--book-50);}
+.delivery-cashbook .ledger-board td:first-child {font-weight:500;}
+.delivery-cashbook .ledger-board td small {display:block;}
+.delivery-cashbook .ledger-board details form {min-width:150px; display:grid; gap:8px; margin-top:10px;}
+.delivery-cashbook #entries > details, .delivery-cashbook .cashbook-empty, .delivery-cashbook .day-group > a {margin:0 16px 14px;}
+.delivery-cashbook #entries > details form {margin-top:12px;}
+.delivery-cashbook .cashbook-tools .bk-field {margin:0;}
+@media (max-width:600px) {
+    .cashbook-partner .delivery-main {padding:12px;}
+    .delivery-cashbook .cashbook-link {align-self:start;}
+    .delivery-cashbook .cashbook-section {gap:5px 12px;}
+}

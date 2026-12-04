@@ -3,12 +3,17 @@ declare(strict_types=1);
 namespace Hambelela\Delivery;
 final class PartnerShell
 {
-    public static function begin(array $actor):void
+    public static function begin(array $actor,bool $cashbook=false):void
     {
-        ob_start();register_shutdown_function(static function()use($actor):void{
+        ob_start();register_shutdown_function(static function()use($actor,$cashbook):void{
             $html=(string)ob_get_clean();$base=htmlspecialchars(BASE_URL,ENT_QUOTES);$links='';
             foreach(['delivery-core','delivery-controls','delivery-workspace'] as $css)$links.='<link rel="stylesheet" href="'.$base.'/assets/css/'.$css.'.css?v='.filemtime(BASE_PATH.'/assets/css/'.$css.'.css').'">';
             if(strpos($html,'data-accounting-api=')!==false)$links.='<link rel="stylesheet" href="'.$base.'/assets/css/delivery-accounting.css?v='.filemtime(BASE_PATH.'/assets/css/delivery-accounting.css').'">';
+            if($cashbook){
+                foreach(['ess-dashboard','bookkeeping-essentials','delivery-cashbook'] as $css){
+                    $links.='<link rel="stylesheet" href="'.$base.'/assets/css/'.$css.'.css?v='.filemtime(BASE_PATH.'/assets/css/'.$css.'.css').'">';
+                }
+            }
             $html=str_replace('</head>',$links.'</head>',$html);
             // Local SVG equivalents keep the shared card icons under the partner's self-only CSP.
             $icons=[
