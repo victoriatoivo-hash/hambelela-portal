@@ -81,8 +81,8 @@ $icon=static function(string $name):string {
 };
 ?>
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delivery cashbook · Hambelela</title></head>
-<body<?=$partner?' class="ess-dashboard cashbook-partner"':''?>><main class="delivery-main"><div class="ess-bookkeeping-page delivery-cashbook">
-<header class="ledger-top"><div class="book-heading-group"><div class="book-title-row"><span class="book-page-icon"><?=$icon('book')?></span><h1>Delivery cashbook</h1></div><p class="ledger-subtitle">Delivery fees received, driver expenses and cash on hand.</p></div><a class="cashbook-link" href="<?=$partner?'workspace.php':'index.php'?>">Delivery workspace</a></header>
+<body data-delivery-cashbook<?=$partner?' class="ess-dashboard cashbook-partner"':''?>><main class="delivery-main"><div class="ess-bookkeeping-page delivery-cashbook">
+<header class="ledger-top"><div class="book-heading-group"><div class="book-title-row"><span class="book-page-icon"><?=$icon('book')?></span><h1>Delivery cashbook</h1></div><p class="ledger-subtitle">Delivery fees received, driver expenses and cash on hand.</p></div><a class="cashbook-link" href="<?=$partner?'workspace.php':'../operations/bookkeeping.php'?>"><?=$partner?'Delivery workspace':'Back to Bookkeeping'?></a></header>
 <?php if($saved):?><p role="status">Cashbook entry recorded.</p><?php endif;?>
 <?php if($error!==''):?><p role="alert" class="form-error"><?=$h($error)?></p><?php endif;?>
 <div data-cashbook-sheet data-revision="<?=$h(hash('sha256',serialize($sheet)))?>">
