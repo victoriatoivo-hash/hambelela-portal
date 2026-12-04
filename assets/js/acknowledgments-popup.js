@@ -2,7 +2,8 @@
 'use strict';
 const script=document.currentScript,base=script.dataset.base||'';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let running=false,refreshAgain=false;
+let running=false,refreshAgain=false,berryPriority=false;
+const isBerry=n=>n?.question==='Berry Good Times | RSVP v1';
 function paintAttention(d){
  if(!d.attention)return;
  const messages=d.attention.private+d.attention.reports,all=messages+d.pending;
@@ -76,7 +77,7 @@ async function pollThread(){
  if(threadRunning||document.hidden)return;
  threadRunning=true;
  try{
-  if(threadDialog?.busy||(!threadDialog&&document.querySelector('dialog[open]')))return;
+  if(threadDialog?.busy||(!threadDialog&&(berryPriority||document.querySelector('dialog[open]'))))return;
   const current=threadDialog;
   const d=await request('clarification_poll'+(current?'&event='+Number(current.turn.event_id):''));
   threadErrors=0;
@@ -257,8 +258,10 @@ async function check(){
   const d=await request('popup');
   paintAttention(d);
   if(!d.notice)openNotice(d.session,0);
-  const prefer=d.notice&&!location.pathname.includes('/apps/acknowledgments/')?openNotice(d.session):0;
-  if(!prefer&&d.private_prompt&&!document.hidden&&!document.querySelector('dialog[open]')){
+  const snoozed=readReminders(d.session);
+  berryPriority=isBerry(d.notice)&&!snoozed[d.notice.id];
+  const prefer=d.notice&&!berryPriority&&!location.pathname.includes('/apps/acknowledgments/')?openNotice(d.session):0;
+  if(!berryPriority&&!prefer&&d.private_prompt&&!document.hidden&&!document.querySelector('dialog[open]')){
    const gate=window.PortalNoticeGate;
    if(gate&&!gate.acquire('private-assistance'))return;
    let opened=false;
@@ -269,20 +272,26 @@ async function check(){
     }
    }finally{if(!opened)gate?.release('private-assistance');}
   }
-  if(!d.notice||location.pathname.includes('/apps/acknowledgments/')||document.querySelector('dialog[open]'))return;
+  if(!d.notice||(!berryPriority&&location.pathname.includes('/apps/acknowledgments/'))||document.querySelector('dialog[open]'))return;
   let n=d.notice;
-  const snoozed=readReminders(d.session);
   if(snoozed[n.id]||(prefer&&prefer!==Number(n.id))){
    n=(await request('popup_alternative',{snoozed:Object.keys(snoozed).map(Number),prefer},d.csrf)).notice;
    if(!n||Number(n.id)!==prefer)openNotice(d.session,0);
    if(n&&snoozed[n.id])return;
   }
   if(!n||document.hidden||document.querySelector('dialog[open]'))return;
+  berryPriority=isBerry(n)&&!snoozed[n.id];
+  if(berryPriority&&!window.AckCommunication?.popup)return;
   if(window.PortalNoticeGate&&!window.PortalNoticeGate.acquire('acknowledgments'))return;
   const dialog=document.createElement('dialog');dialog.className='hb-ack-popup hb-portal-notice hb-notice-modal ack-company-notice';dialog.dataset.module='hr';dialog.setAttribute('aria-labelledby','ack-popup-title');
   // message_html is sanitized by the same server service used by the details view.
   dialog.innerHTML='<p class="hb-ack-eyebrow ack-notice-brand"><span class="ack-notice-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5v17h14V4h-3M9 2h6v4H9zM8 13l3 3 5-6" stroke-width="1.6"/></svg></span>Company notice</p><h2 id="ack-popup-title">'+(n.required?'Please review your instruction':'Company Instruction')+'</h2><h3>'+esc(n.title)+'</h3><div class="ack-preview">'+n.message_html+'</div>'+(n.deadline?'<p class="ack-help">Deadline (Namibia): '+esc(n.deadline)+'</p>':'')+'<form><label class="ack-check"><input type="checkbox" name="understood"><span>I have read and understood this instruction.</span></label><label class="ack-question" hidden>Your question<textarea name="message" maxlength="6000" placeholder="Which part needs explaining?"></textarea></label><p role="alert"></p><footer><button class="ack-action" type="submit" disabled>Acknowledge</button><button class="ack-action secondary" type="button" data-clarify>I Don’t Understand</button><button class="ack-action secondary" type="button" data-later>Remind Me Later</button></footer></form>';
-  window.AckCommunication?.popup(dialog,n,d.csrf);document.body.append(dialog);dialog.showModal();openNotice(d.session,n.id);
+  // Attach cleanup before rendering, so a failed enhancement never leaves an invisible dialog or a held gate.
+  try{
+   window.AckCommunication?.popup(dialog,n,d.csrf);
+   if(isBerry(n)&&!dialog.querySelector('.ack-berry-card'))throw Error('RSVP form unavailable');
+   document.body.append(dialog);dialog.showModal();openNotice(d.session,n.id);
+  }catch(error){dialog.remove();window.PortalNoticeGate?.release('acknowledgments');throw error;}
   const form=dialog.querySelector('form'),submit=form.querySelector('[type=submit]'),understood=form.elements.understood,question=form.querySelector('.ack-question'),message=form.elements.message,error=form.querySelector('[role=alert]');
   let saving=false,action='acknowledge',key=crypto.randomUUID();
   understood.onchange=()=>{submit.disabled=saving||!understood.checked;};
@@ -301,10 +310,13 @@ async function check(){
    }catch(e){error.textContent=e.message;}finally{saving=false;submit.disabled=action==='acknowledge'&&!understood.checked;}
   };
   dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();else remindLater(d.session,n.id);});
-  dialog.addEventListener('close',()=>{openNotice(d.session,0);dialog.remove();window.PortalNoticeGate?.release('acknowledgments');check();});
- }catch(e){window.PortalNoticeGate?.release('acknowledgments');/* Leave the existing notification centre available on network failure. */}finally{running=false;if(refreshAgain){refreshAgain=false;check();}}
+  dialog.addEventListener('close',()=>{berryPriority=false;openNotice(d.session,0);dialog.remove();window.PortalNoticeGate?.release('acknowledgments');check();});
+ }catch(e){berryPriority=false;window.PortalNoticeGate?.release('acknowledgments');/* Leave the existing notification centre available on network failure. */}finally{running=false;if(refreshAgain){refreshAgain=false;check();}}
 }
 window.addEventListener('ack:attention-changed',()=>{if(running)refreshAgain=true;else check();});
 window.addEventListener('portal:notice-closed',check);
-check();setInterval(check,60000);document.addEventListener('visibilitychange',check);
+// Keep the existing queue, but promptly discover released RSVP notices when an employee is active.
+check();setInterval(check,15000);document.addEventListener('visibilitychange',check);
+window.addEventListener('focus',check);window.addEventListener('pageshow',check);
+document.addEventListener('close',()=>{if(running)refreshAgain=true;else setTimeout(check,0);},true);
 })();
