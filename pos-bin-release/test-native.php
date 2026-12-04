@@ -35,4 +35,6 @@ reset_fixture();Hambelela_POS_Staff::$fail='prepare';check(HPOS_API::trash_order
 reset_fixture();$order->fail=true;check(HPOS_API::trash_order($req)->status===409&&Hambelela_POS_Staff::$calls===['prepare','rollback'],'failed trash compensates portal');
 reset_fixture();$order->fail=true;Hambelela_POS_Staff::$fail='rollback';check(strpos(HPOS_API::trash_order($req)->data['error'],'paused')!==false,'rollback failure explicit');
 reset_fixture();$order->throwAfter=true;check(HPOS_API::trash_order($req)->status===200&&Hambelela_POS_Staff::$calls===['prepare'],'post-trash exception reconciles actual state');
+reset_fixture();check(HPOS_API::order_bin_status()->data['ready']===true&&!$order->calls,'read-only readiness');Hambelela_POS_Staff::$fail='probe';check(HPOS_API::order_bin_status()->status===409,'readiness failure');
 echo "PASS native trash: verified employee, confirmation, concurrency, missing/refund guards, recovery, retry, totals and items preserved\n";
+
