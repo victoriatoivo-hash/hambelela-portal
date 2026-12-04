@@ -13,6 +13,9 @@ try{
         $db->prepare("INSERT INTO ops_employees(id,role_id,full_name,status) VALUES(?,1,'Fixture Admin','active'),(?,2,'Fixture Employee','active')")->execute([$actor,$actor+1]);
         $svc->send($actor,['title'=>'Opening checklist','message_html'=>'Check the blue tray.','request_key'=>Service::uuid(),'recipients'=>[$actor+1],'notify_immediately'=>true,'required'=>true]);
         $out=$svc->popup($actor+1);
+    }elseif($action==='message_activity'){
+        $owner=getenv('NOTICE_ASSETS')?1071:71;
+        $out=(new \Hambelela\Acknowledgments\Mailbox($db,$owner))->waitForActivity($actor,$actor===$owner,(string)($b['since']??''));
     }elseif($action==='popup')$out=['notice'=>$svc->popup($actor),'session'=>'fixture-'.$actor,'csrf'=>'fixture'];
     elseif($action==='list')$out=['csrf'=>'fixture'];
     elseif($action==='detail')$out=$svc->detail($actor,(int)$b['id']);

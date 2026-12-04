@@ -2,7 +2,8 @@
 'use strict';
 const script=document.currentScript,base=script.dataset.base||'';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let running=false,refreshAgain=false;
+let running=false,refreshAgain=false,berryPriority=false;
+const isBerry=n=>n?.question==='Berry Good Times | RSVP v1';
 function paintAttention(d){
  if(!d.attention)return;
  const messages=d.attention.private+d.attention.reports,all=messages+d.pending;
@@ -70,13 +71,14 @@ function privateDialog(p,csrf,editing=false,release=()=>{}){
 }
 loadQueue();
 // Clarification delivery uses a read-only poll, not the notification/evidence delivery job.
-let threadRunning=false,threadTimer,threadDialog=null,threadErrors=0;
+let threadRunning=false,threadTimer,threadDialog=null,threadErrors=0,threadAgain=false;
 function scheduleThread(ms=4000){clearTimeout(threadTimer);if(!document.hidden)threadTimer=setTimeout(pollThread,ms);}
 async function pollThread(){
- if(threadRunning||document.hidden)return;
+ if(document.hidden)return;
+ if(threadRunning){threadAgain=true;return;}
  threadRunning=true;
  try{
-  if(threadDialog?.busy||(!threadDialog&&document.querySelector('dialog[open]')))return;
+  if(threadDialog?.busy||(!threadDialog&&(berryPriority||document.querySelector('dialog[open]'))))return;
   const current=threadDialog;
   const d=await request('clarification_poll'+(current?'&event='+Number(current.turn.event_id):''));
   threadErrors=0;
@@ -89,7 +91,7 @@ async function pollThread(){
   if(Number(messages.at(-1)?.id)!==Number(t.event_id)||r.withdrawn||r.status!==(t.event_type==='clarify'?'clarification':'pending')||document.hidden||document.querySelector('dialog[open]'))return;
   if(window.PortalNoticeGate&&!window.PortalNoticeGate.acquire('ack-thread'))return;
   try{showThread(t,r,messages,d.csrf);}catch(e){window.PortalNoticeGate?.release('ack-thread');throw e;}
- }catch{threadErrors++;}finally{threadRunning=false;scheduleThread(Math.min(60000,4000*2**Math.min(4,threadErrors)));}
+ }catch{threadErrors++;}finally{threadRunning=false;scheduleThread(threadAgain?0:Math.min(60000,4000*2**Math.min(4,threadErrors)));threadAgain=false;}
 }
 function showThread(t,r,messages,csrf){
  const admin=t.event_type==='clarify',dialog=document.createElement('dialog');
@@ -164,7 +166,7 @@ function responseChat(id,csrf,preview=null,assistance=false){
  d.innerHTML='<p class="hb-ack-eyebrow">Chat – Response Required</p><h2>Conversation</h2><p data-closed-meta hidden></p><div class="ack-report-history" aria-label="Conversation history"></div><form hidden><label>Your reply<textarea required maxlength="6000" rows="3"></textarea></label></form><p role="alert"></p><footer></footer>';
  if(assistance)d.querySelector('.hb-ack-eyebrow').textContent='Assistance Request';
  const find=s=>d.querySelector(s),hist=find('.ack-report-history'),f=find('form'),input=find('textarea'),err=find('[role=alert]'),footer=find('footer');
- let last=Number(preview?.last_id||0),closed=false,loaded=false,busy=false,polling=false,version=0,key='',draft=null;
+ let last=Number(preview?.last_id||0),closed=false,loaded=false,busy=false,polling=false,refreshPending=false,version=0,key='',draft=null;
  const button=(name,fn)=>{const b=document.createElement('button');b.type='button';b.className='ack-action secondary';b.textContent=name;b.onclick=fn;footer.append(b);return b;};
  const leave=()=>{if(busy||input.value.trim()&&!window.confirm('Discard your unsent reply?'))return;if(last&&!closed)act('later');else d.close();};
  async function act(op){
@@ -187,11 +189,35 @@ function responseChat(id,csrf,preview=null,assistance=false){
    if(r.can_remove===true)button('Delete chat',()=>{if(window.confirm('Remove this chat from your inbox only? The employee keeps the conversation. A new reply will bring it back.'+(input.value.trim()?' Your unsent draft will be discarded.':'')))act('delete_for_me');});
    if(wasAtBottom)hist.scrollTop=hist.scrollHeight;
   }catch(e){if(ticket===version){err.textContent=e.message;if(!loaded){footer.replaceChildren();button('Retry',()=>act('open'));button('Close',()=>d.close());}}}
-  finally{if(write){busy=false;input.readOnly=false;footer.querySelectorAll('button').forEach(b=>b.disabled=false);}else polling=false;}
+  finally{
+   if(write){busy=false;input.readOnly=false;footer.querySelectorAll('button').forEach(b=>b.disabled=false);}else polling=false;
+   if(refreshPending&&!busy&&!polling&&loaded){refreshPending=false;refresh();}
+  }
  }
  f.onsubmit=e=>{e.preventDefault();act('reply');};d.oncancel=e=>{e.preventDefault();leave();};
- const timer=setInterval(()=>{if(loaded&&!closed&&!document.hidden)act('poll');},4000);
- d.onclose=()=>{clearInterval(timer);d.remove();gate?.release('response-chat');window.dispatchEvent(new Event('ack:register-changed'));scheduleThread(0);};
+ const refresh=()=>{
+  if(!d.open||closed||document.hidden)return;
+  if(busy||polling){refreshPending=true;return;}
+  if(loaded)act('poll');
+  else if(preview)refreshPreview();
+ };
+ async function refreshPreview(){
+  polling=true;
+  const ticket=version;
+  try{
+   const result=await request('chat_list');
+   if(ticket!==version||!d.open||loaded)return;
+   const latest=result.chats.find(chat=>Number(chat.id)===id);
+   if(latest&&Number(latest.last_id)!==last){
+    last=Number(latest.last_id);hist.textContent=latest.latest_message;
+    if(latest.completed_at){closed=true;find('h2').textContent=latest.status;}
+   }
+  }catch{/* The next refresh retries. */}
+  finally{polling=false;if(refreshPending&&!busy){refreshPending=false;refresh();}}
+ }
+ const timer=setInterval(refresh,4000);
+ window.addEventListener('ack:messages-changed',refresh);
+ d.onclose=()=>{window.removeEventListener('ack:messages-changed',refresh);clearInterval(timer);d.remove();gate?.release('response-chat');window.dispatchEvent(new Event('ack:register-changed'));scheduleThread(0);};
  document.body.append(d);d.showModal();if(preview){find('h2').textContent=preview.employee_name+' replied';hist.textContent=preview.latest_message;button('Open conversation',()=>act('open'));button('Respond Later',leave);}else act('open');
 }
 window.AckResponseChat={open:responseChat};
@@ -257,8 +283,10 @@ async function check(){
   const d=await request('popup');
   paintAttention(d);
   if(!d.notice)openNotice(d.session,0);
-  const prefer=d.notice&&!location.pathname.includes('/apps/acknowledgments/')?openNotice(d.session):0;
-  if(!prefer&&d.private_prompt&&!document.hidden&&!document.querySelector('dialog[open]')){
+  const snoozed=readReminders(d.session);
+  berryPriority=isBerry(d.notice)&&!snoozed[d.notice.id];
+  const prefer=d.notice&&!berryPriority&&!location.pathname.includes('/apps/acknowledgments/')?openNotice(d.session):0;
+  if(!berryPriority&&!prefer&&d.private_prompt&&!document.hidden&&!document.querySelector('dialog[open]')){
    const gate=window.PortalNoticeGate;
    if(gate&&!gate.acquire('private-assistance'))return;
    let opened=false;
@@ -269,20 +297,26 @@ async function check(){
     }
    }finally{if(!opened)gate?.release('private-assistance');}
   }
-  if(!d.notice||location.pathname.includes('/apps/acknowledgments/')||document.querySelector('dialog[open]'))return;
+  if(!d.notice||(!berryPriority&&location.pathname.includes('/apps/acknowledgments/'))||document.querySelector('dialog[open]'))return;
   let n=d.notice;
-  const snoozed=readReminders(d.session);
   if(snoozed[n.id]||(prefer&&prefer!==Number(n.id))){
    n=(await request('popup_alternative',{snoozed:Object.keys(snoozed).map(Number),prefer},d.csrf)).notice;
    if(!n||Number(n.id)!==prefer)openNotice(d.session,0);
    if(n&&snoozed[n.id])return;
   }
   if(!n||document.hidden||document.querySelector('dialog[open]'))return;
+  berryPriority=isBerry(n)&&!snoozed[n.id];
+  if(berryPriority&&!window.AckCommunication?.popup)return;
   if(window.PortalNoticeGate&&!window.PortalNoticeGate.acquire('acknowledgments'))return;
   const dialog=document.createElement('dialog');dialog.className='hb-ack-popup hb-portal-notice hb-notice-modal ack-company-notice';dialog.dataset.module='hr';dialog.setAttribute('aria-labelledby','ack-popup-title');
   // message_html is sanitized by the same server service used by the details view.
   dialog.innerHTML='<p class="hb-ack-eyebrow ack-notice-brand"><span class="ack-notice-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5v17h14V4h-3M9 2h6v4H9zM8 13l3 3 5-6" stroke-width="1.6"/></svg></span>Company notice</p><h2 id="ack-popup-title">'+(n.required?'Please review your instruction':'Company Instruction')+'</h2><h3>'+esc(n.title)+'</h3><div class="ack-preview">'+n.message_html+'</div>'+(n.deadline?'<p class="ack-help">Deadline (Namibia): '+esc(n.deadline)+'</p>':'')+'<form><label class="ack-check"><input type="checkbox" name="understood"><span>I have read and understood this instruction.</span></label><label class="ack-question" hidden>Your question<textarea name="message" maxlength="6000" placeholder="Which part needs explaining?"></textarea></label><p role="alert"></p><footer><button class="ack-action" type="submit" disabled>Acknowledge</button><button class="ack-action secondary" type="button" data-clarify>I Don’t Understand</button><button class="ack-action secondary" type="button" data-later>Remind Me Later</button></footer></form>';
-  window.AckCommunication?.popup(dialog,n,d.csrf);document.body.append(dialog);dialog.showModal();openNotice(d.session,n.id);
+  // Attach cleanup before rendering, so a failed enhancement never leaves an invisible dialog or a held gate.
+  try{
+   window.AckCommunication?.popup(dialog,n,d.csrf);
+   if(isBerry(n)&&!dialog.querySelector('.ack-berry-card'))throw Error('RSVP form unavailable');
+   document.body.append(dialog);dialog.showModal();openNotice(d.session,n.id);
+  }catch(error){dialog.remove();window.PortalNoticeGate?.release('acknowledgments');throw error;}
   const form=dialog.querySelector('form'),submit=form.querySelector('[type=submit]'),understood=form.elements.understood,question=form.querySelector('.ack-question'),message=form.elements.message,error=form.querySelector('[role=alert]');
   let saving=false,action='acknowledge',key=crypto.randomUUID();
   understood.onchange=()=>{submit.disabled=saving||!understood.checked;};
@@ -301,10 +335,47 @@ async function check(){
    }catch(e){error.textContent=e.message;}finally{saving=false;submit.disabled=action==='acknowledge'&&!understood.checked;}
   };
   dialog.addEventListener('cancel',e=>{if(saving)e.preventDefault();else remindLater(d.session,n.id);});
-  dialog.addEventListener('close',()=>{openNotice(d.session,0);dialog.remove();window.PortalNoticeGate?.release('acknowledgments');check();});
- }catch(e){window.PortalNoticeGate?.release('acknowledgments');/* Leave the existing notification centre available on network failure. */}finally{running=false;if(refreshAgain){refreshAgain=false;check();}}
+  dialog.addEventListener('close',()=>{berryPriority=false;openNotice(d.session,0);dialog.remove();window.PortalNoticeGate?.release('acknowledgments');check();});
+ }catch(e){berryPriority=false;window.PortalNoticeGate?.release('acknowledgments');/* Leave the existing notification centre available on network failure. */}finally{running=false;if(refreshAgain){refreshAgain=false;check();}}
 }
 window.addEventListener('ack:attention-changed',()=>{if(running)refreshAgain=true;else check();});
 window.addEventListener('portal:notice-closed',check);
-check();setInterval(check,60000);document.addEventListener('visibilitychange',check);
+// The server returns as soon as a committed message changes this participant's revision.
+let revision=null,activityTimer,activityController,activityDelay=650;
+async function checkMessageActivity(){
+ clearTimeout(activityTimer);
+ if(document.hidden){activityController?.abort();return;}
+ if(activityController)return;
+ activityController=new AbortController();
+ try{
+  const response=await fetch(base+'/apps/acknowledgments/api.php?action=message_activity&since='+encodeURIComponent(revision||''),{cache:'no-store',signal:activityController.signal});
+  if(!response.ok)throw Error();
+  const result=await response.json();
+  if(typeof result.revision!=='string')throw Error();
+  activityDelay=650;
+  if(!document.hidden&&revision!==result.revision){
+   activityDelay=0;
+   const hadRevision=revision!==null;
+   revision=result.revision;
+   window.dispatchEvent(new Event('ack:messages-changed'));
+   if(hadRevision)window.dispatchEvent(new Event('ack:attention-changed'));
+   if(!document.querySelector('dialog[open]'))scheduleThread(0);
+   window.dispatchEvent(new Event('ack:register-changed'));
+   loadQueue();
+  }
+ }catch(e){if(e.name!=='AbortError')activityDelay=Math.min(30000,Math.max(650,activityDelay)*2);}
+ finally{
+  activityController=null;
+  if(!document.hidden)activityTimer=setTimeout(checkMessageActivity,activityDelay);
+ }
+}
+document.addEventListener('visibilitychange',checkMessageActivity);
+window.addEventListener('online',checkMessageActivity);
+window.addEventListener('pagehide',()=>{clearTimeout(activityTimer);activityController?.abort();});
+window.addEventListener('pageshow',checkMessageActivity);
+checkMessageActivity();
+
+check();setInterval(check,15000);document.addEventListener('visibilitychange',check);
+window.addEventListener('focus',check);window.addEventListener('pageshow',check);
+document.addEventListener('close',()=>{if(running)refreshAgain=true;else setTimeout(check,0);},true);
 })();

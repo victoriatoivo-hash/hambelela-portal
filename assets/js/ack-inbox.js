@@ -10,26 +10,81 @@
   if(!r.ok)throw Error(d.error||'The private inbox is unavailable. Please try again.');
   return d;
  }
- async function load(id=0){
-  const run=++seq;error.textContent='';
-  try{const d=await request('api.php?action=inbox&id='+Number(id));if(run!==seq)return;
-   root.replaceChildren();const add=(tag,text)=>root.appendChild(el(tag,text));
-   if(d.owner){add('h3','Employee conversations');if(!d.threads.length)add('p','No private questions yet.');
-    for(const t of d.threads){const b=add('button',t.full_name);b.type='button';b.onclick=()=>load(t.employee_id);}}
-   function composer(title,fields){
-    const f=add('form'),label=el('label',title),input=el('textarea'),button=el('button','Send'),key=crypto.randomUUID();
-    input.required=true;input.maxLength=6000;label.append(input);f.append(label,button);
-    fields.new_topic=true;
-    f.onsubmit=async e=>{e.preventDefault();button.disabled=true;error.textContent='';
-     try{const result=await request('api.php?action=message',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':d.csrf},body:JSON.stringify({...fields,message:input.value,request_key:key})});if(result.ok!==true)throw Error('Sending was not confirmed. Please try again.');window.dispatchEvent(new Event('ack:attention-changed'));await load(id);}
-     catch(x){error.textContent=x.message;button.disabled=false;}};
+ let selected=null,history,composer,snapshot='';
+ function renderHistory(data){
+  const fragment=document.createDocumentFragment();
+  const add=(tag,text)=>fragment.appendChild(el(tag,text));
+  if(data.owner){
+   add('h3','Employee conversations');
+   if(!data.threads.length)add('p','No private questions yet.');
+   for(const thread of data.threads){
+    const button=add('button',thread.full_name);
+    button.type='button';button.onclick=()=>load(thread.employee_id);
    }
-   if(d.employee){add('h3',d.owner?'Conversation with '+(d.threads.find(t=>Number(t.employee_id)===Number(d.employee))?.full_name??'employee'):'Your conversation');for(const m of d.messages){if(Number(m.starts_topic)===1)add('p','New conversation · '+m.created_at).className='ack-topic-divider';const p=add('p'),employee=Number(m.sender_id)===Number(d.employee);p.className='ack-thread-message';p.dataset.sender=employee?'employee':'owner';p.append(el('strong',(employee?'Employee':'Owner')+' · '+m.created_at),el('br'),document.createTextNode(m.body));}
-    const topics=new Map();for(const m of d.messages){const key=Number(m.topic_id);if(key&&!topics.has(key))topics.set(key,m.body);}
-    for(const [topic,title] of topics){const b=add('button','View conversation: '+title.slice(0,80));b.type='button';b.onclick=()=>window.AckReportThread?.assistance(topic,d.csrf);}
-    if(!d.owner)composer('Start a new conversation',{employee:d.employee});
+  }
+  if(data.employee){
+   const employee=data.threads?.find(t=>Number(t.employee_id)===Number(data.employee));
+   add('h3',data.owner?'Conversation with '+(employee?.full_name??'employee'):'Your conversation');
+   const topics=new Map();
+   for(const message of data.messages){
+    if(Number(message.starts_topic)===1)add('p','New conversation · '+message.created_at).className='ack-topic-divider';
+    const row=add('p'),own=Number(message.sender_id)===Number(data.employee);
+    row.className='ack-thread-message';row.dataset.sender=own?'employee':'owner';
+    row.append(el('strong',(own?'Employee':'Owner')+' · '+message.created_at),el('br'),document.createTextNode(message.body));
+    const topic=Number(message.topic_id);
+    if(topic&&!topics.has(topic))topics.set(topic,message.body);
    }
-  }catch(x){if(run===seq)error.textContent=x.message||'Could not load messages.';}}
+   for(const [topic,title] of topics){
+    const button=add('button','View conversation: '+title.slice(0,80));
+    button.type='button';button.onclick=()=>window.AckReportThread?.assistance(topic,data.csrf);
+   }
+  }
+  history.replaceChildren(fragment);
+ }
+ function createComposer(data){
+  const form=el('form'),label=el('label','Start a new conversation'),input=el('textarea'),button=el('button','Send');
+  let key='',previous=null;
+  input.required=true;input.maxLength=6000;label.append(input);form.append(label,button);
+  form.onsubmit=async event=>{
+   event.preventDefault();
+   if(button.disabled)return;
+   button.disabled=true;input.readOnly=true;error.textContent='';
+   if(input.value!==previous){key=crypto.randomUUID();previous=input.value;}
+   try{
+    const result=await request('api.php?action=message',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':data.csrf},
+     body:JSON.stringify({employee:data.employee,new_topic:true,message:input.value,request_key:key})});
+    if(result.ok!==true)throw Error('Sending was not confirmed. Please try again.');
+    input.value='';previous=null;
+    window.dispatchEvent(new Event('ack:attention-changed'));
+    await load(selected,true);
+   }catch(e){error.textContent=e.message;}
+   finally{button.disabled=false;input.readOnly=false;}
+  };
+  return form;
+ }
+ async function load(id=0,background=false){
+  selected=Number(id);
+  const run=++seq;
+  if(!background)error.textContent='';
+  try{
+   const data=await request('api.php?action=inbox&id='+selected);
+   if(run!==seq)return;
+   if(!history){history=el('div');root.append(history);}
+   const next=JSON.stringify([data.owner,data.employee,data.threads,data.messages,data.csrf]);
+   if(snapshot!==next){renderHistory(data);snapshot=next;}
+   if(!data.owner&&data.employee){
+    if(!composer||composer.dataset.employee!==String(data.employee)||composer.dataset.csrf!==data.csrf){
+     composer?.remove();composer=createComposer(data);
+     composer.dataset.employee=data.employee;composer.dataset.csrf=data.csrf;root.append(composer);
+    }
+   }else if(composer){composer.remove();composer=null;}
+  }catch(e){if(run===seq&&!background)error.textContent=e.message||'Could not load messages.';}
+ }
+ const refreshInbox=()=>{if(selected!==null&&!document.hidden)load(selected,true);};
+ window.addEventListener('ack:messages-changed',refreshInbox);
+ document.addEventListener('visibilitychange',refreshInbox);
+ // Reconcile an open inbox after a missed revision or a temporary read failure.
+ setInterval(refreshInbox,15000);
  document.querySelector('#ack-private-open').onclick=()=>load();
  const panel=document.querySelector('#anonymous[data-csrf]');
  if(panel){
