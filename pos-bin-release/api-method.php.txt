@@ -55,3 +55,14 @@
         }
     }
 
+
+    public static function order_bin_status() {
+        if (!class_exists('Hambelela_POS_Staff') || !Hambelela_POS_Staff::verified_actor())
+            return new WP_REST_Response(['error'=>'Sign in to the POS with your employee profile.'],401);
+        if (!defined('EMPTY_TRASH_DAYS') || EMPTY_TRASH_DAYS <= 0)
+            return new WP_REST_Response(['error'=>'The website Bin is disabled. Nothing can be deleted.'],409);
+        $r = Hambelela_POS_Staff::order_bin_sync('probe',0,'');
+        if (is_wp_error($r)) return new WP_REST_Response(['error'=>$r->get_error_message()],409);
+        return new WP_REST_Response(['ok'=>true,'ready'=>true]);
+    }
+
