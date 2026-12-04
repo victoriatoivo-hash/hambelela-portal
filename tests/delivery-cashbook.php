@@ -33,8 +33,7 @@ try{
     $db->exec("INSERT INTO delivery_ledger(event_key,delivery_id,account,amount_cents,employee_id)
         VALUES ('historical-partial',3,'fee_received',2000,1)");
     $db->exec($migration);$db->exec($migration);
-    $db->exec("ALTER TABLE ops_orders ADD shipping_total DECIMAL(12,2) NULL, ADD shipping_tax_total DECIMAL(12,2) NULL;
-        CREATE TABLE ops_cash_book_entries(id INT PRIMARY KEY,transaction_date DATETIME,description VARCHAR(190),cash_in DECIMAL(12,2),cash_out DECIMAL(12,2),status VARCHAR(30),archived_at DATETIME,recorded_by INT);
+    $db->exec("CREATE TABLE ops_cash_book_entries(id INT PRIMARY KEY,transaction_date DATETIME,description VARCHAR(190),cash_in DECIMAL(12,2),cash_out DECIMAL(12,2),status VARCHAR(30),archived_at DATETIME,recorded_by INT);
         INSERT INTO delivery_events(delivery_id,event_type,employee_id,metadata_json) VALUES(3,'arranged',2,JSON_OBJECT('shipping_verification',JSON_OBJECT('included_cents',0)))");
     $owner=['id'=>1,'role'=>'owner_admin','kind'=>'employee','active'=>true];
     $front=['id'=>2,'role'=>'front_desk_admin_employee','kind'=>'employee','active'=>true];
@@ -94,8 +93,8 @@ try{
         DELETE FROM delivery_events WHERE delivery_id=3 AND event_type='arranged'");
     $j=$report()['fees'][0];
     ok($j['fee']==4000 && $j['customer_name']==='C','unspecified fee defaults to N$40 and the order includes the customer');
-    $db->exec("UPDATE ops_orders SET shipping_total=55, shipping_tax_total=1 WHERE id=2");
-    ok($report()['fees'][0]['fee']==5600,'invoice shipping and tax override the default');
+    $db->exec("INSERT INTO delivery_events(delivery_id,event_type,employee_id,metadata_json) VALUES(3,'arranged',2,JSON_OBJECT('order_dispatch',JSON_OBJECT('fee_snapshot_cents',5600)))");
+    ok($report()['fees'][0]['fee']==5600,'the verified invoice fee overrides the default even on portals without shipping columns');
     $w->receiveFee($front,uuid(),['delivery_id'=>3,'remaining'=>3600,'received_date'=>$day,'amount'=>'9999']);
     ok(!$report()['fees'],'a client amount cannot override the server-calculated balance');
     $w->expense($front,uuid(),['date'=>'2026-12-01','effective_time'=>'2026-12-01T12:00','category'=>'Fuel','description'=>'Historical petrol','amount'=>'5','paid'=>true],true);

@@ -8,12 +8,11 @@ final class Cashbook
     public const FEE = "CASE
         WHEN j.source='partner' THEN COALESCE(j.fee_cents,4000)
         WHEN j.fee_order_component_cents>0 OR j.additional_delivery=1 THEN j.fee_order_component_cents
-        WHEN EXISTS(SELECT 1 FROM delivery_events v WHERE v.delivery_id=j.id AND v.event_type='arranged'
-            AND (JSON_UNQUOTE(JSON_EXTRACT(v.metadata_json,'$.shipping_verification.included_cents'))='0'
-              OR JSON_UNQUOTE(JSON_EXTRACT(v.metadata_json,'$.order_dispatch.fee_snapshot_cents'))='0')) THEN 0
-        WHEN COALESCE(o.shipping_total,0)+COALESCE(o.shipping_tax_total,0)>0
-            THEN ROUND((COALESCE(o.shipping_total,0)+COALESCE(o.shipping_tax_total,0))*100)
-        ELSE 4000 END";
+        ELSE COALESCE((SELECT CAST(COALESCE(
+            JSON_UNQUOTE(JSON_EXTRACT(v.metadata_json,'$.shipping_verification.included_cents')),
+            JSON_UNQUOTE(JSON_EXTRACT(v.metadata_json,'$.order_dispatch.fee_snapshot_cents'))) AS UNSIGNED)
+            FROM delivery_events v WHERE v.delivery_id=j.id AND v.event_type='arranged'
+            ORDER BY v.id DESC LIMIT 1),4000) END";
     public const REFERENCE = "COALESCE(NULLIF(o.order_number,''),NULLIF(j.partner_reference,''),j.public_reference)";
     public const CONFIRM_FROM = '2026-12-04';
     public const ELIGIBLE = "j.status NOT IN ('cancelled','failed') AND j.scheduled_date>='".self::CONFIRM_FROM."'";
