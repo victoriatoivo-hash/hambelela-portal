@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace Hambelela\Delivery;
 require_once __DIR__.'/DeliveryPolicy.php';
+require_once __DIR__.'/Cashbook.php';
 
 final class AccountingService
 {
@@ -30,6 +31,38 @@ final class AccountingService
         }catch(\Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
     }
     public static function date(string $value):string{$d=\DateTimeImmutable::createFromFormat('!Y-m-d',$value);if(!$d||$d->format('Y-m-d')!==$value)throw new \DomainException('Valid date required.');return $value;}
+    public function openingCash(array $actor,string $uuid,string $amount):array
+    {
+        $cents=DeliveryPolicy::cents($amount);
+        return $this->run($actor,'delivery_cashbook_manage',$uuid,'cashbook_opening',[$cents],function()use($actor,$cents){
+            $statement=$this->db->prepare('UPDATE delivery_cashbook_start SET opening_cents=?,opened_at=UTC_TIMESTAMP(),opened_by=? WHERE id=1 AND opening_cents IS NULL');
+            $statement->execute([$cents,$actor['id']]);
+            if($statement->rowCount()!==1)throw new \DomainException('The opening float has already been recorded.');
+            return ['amount_cents'=>$cents];
+        });
+    }
+    public function receiveFee(array $actor,string $uuid,array $body):array
+    {
+        $id=(int)($body['delivery_id']??0);
+        $cents=DeliveryPolicy::cents((string)($body['amount']??''));
+        $expected=(int)($body['remaining']??-1);
+        $note=trim((string)($body['note']??''));
+        if($cents<=0||strlen($note)>500)throw new \DomainException('Enter a positive amount and a note of up to 500 bytes.');
+        return $this->run($actor,'delivery_cashbook_manage',$uuid,'cashbook_receipt',[$id,$cents,$expected,$note],function()use($actor,$id,$cents,$expected,$note){
+            $jobs=$this->rows('SELECT '.Cashbook::FEE.' fee,'.Cashbook::PRIOR.' prior_received,'.Cashbook::REFERENCE.' reference
+                FROM delivery_jobs j LEFT JOIN ops_orders o ON o.id=j.order_id CROSS JOIN delivery_cashbook_start b
+                WHERE j.id=? AND b.id=1 AND '.Cashbook::ELIGIBLE.' FOR UPDATE',[$id]);
+            if(!$jobs)throw new \DomainException('This delivery is unavailable for cash confirmation.');
+            $prior=$this->rows('SELECT amount_cents FROM delivery_cashbook_receipts WHERE delivery_id=? FOR UPDATE',[$id]);
+            $fee=(int)$jobs[0]['fee'];
+            $remaining=$fee-(int)$jobs[0]['prior_received']-array_sum(array_column($prior,'amount_cents'));
+            if($remaining!==$expected || $cents>$remaining)throw new \DomainException('Check the remaining delivery fee before confirming. Product cash belongs in the separate handover.');
+            if($cents<$remaining && $note==='')throw new \DomainException('Explain the short payment. The difference will stay pending.');
+            $this->write('INSERT INTO delivery_cashbook_receipts(delivery_id,order_reference,fee_snapshot_cents,amount_cents,note,employee_id,recorded_at) VALUES(?,?,?,?,?,?,UTC_TIMESTAMP())',
+                [$id,$jobs[0]['reference'],$fee,$cents,$note,$actor['id']]);
+            return ['delivery_id'=>$id,'receipt_id'=>(int)$this->db->lastInsertId(),'amount_cents'=>$cents,'remaining'=>$remaining-$cents];
+        });
+    }
     public function saveZone(array $actor,string $uuid,array $body):array
     {
         $id=(int)($body['id']??0);$area=trim((string)($body['area']??''));$fee=DeliveryPolicy::cents((string)($body['fee']??''));$active=!empty($body['active']);
@@ -47,11 +80,12 @@ final class AccountingService
         if(!DeliveryPolicy::can($actor,'delivery_rates_manage'))throw new \DomainException('Pricing permission required.');
         $rows=$this->rows('SELECT * FROM delivery_zones ORDER BY area');foreach($rows as &$r)$r['version']=hash('sha256',json_encode($r));return $rows;
     }
-    public function expense(array $actor,string $uuid,array $body):array
+    public function expense(array $actor,string $uuid,array $body,bool $cashbook=false):array
     {
         $date=self::date((string)($body['date']??''));$category=(string)($body['category']??'');$amount=DeliveryPolicy::cents((string)($body['amount']??''));$description=trim((string)($body['description']??''));$supplier=trim((string)($body['supplier']??''));$paid=!empty($body['paid']);$replace=(int)($body['replace_id']??0);$reason=trim((string)($body['reason']??''));
         if(!in_array($category,['Fuel','Airtime / Data','Bike Maintenance','Repair','Parking','Other'],true)||$amount<=0||$description===''||strlen($description)>2000||strlen($supplier)>190||($replace&&strlen($reason)<5)||strlen($reason)>500)throw new \DomainException('Check expense category, positive amount, description and correction reason.');
-        return $this->run($actor,'delivery_accounting_expenses_manage',$uuid,'expense_saved',[$date,$category,$amount,$description,$supplier,$paid,$replace,$reason],function()use($actor,$date,$category,$amount,$description,$supplier,$paid,$replace,$reason){
+        if($cashbook && (!$paid || $replace))throw new \DomainException('Record an actual cash payment from the fund.');
+        return $this->run($actor,$cashbook?'delivery_cashbook_manage':'delivery_accounting_expenses_manage',$uuid,'expense_saved',[$date,$category,$amount,$description,$supplier,$paid,$replace,$reason],function()use($actor,$date,$category,$amount,$description,$supplier,$paid,$replace,$reason){
             if($replace)$this->reverseExpense($actor,$replace,$reason);
             $this->write('INSERT INTO delivery_expenses(expense_date,category,amount_cents,paid,paid_at,supplier,description,created_by_employee_id) VALUES(?,?,?,?,IF(?=1,UTC_TIMESTAMP(),NULL),?,?,?)',[$date,$category,$amount,(int)$paid,(int)$paid,$supplier,$description,$actor['id']]);$id=(int)$this->db->lastInsertId();
             if($paid)$this->write("INSERT INTO delivery_ledger(event_key,expense_id,account,amount_cents,employee_id,reason) VALUES(?,?,'expense_paid',?,?,?)",['expense:'.$id,$id,$amount,$actor['id'],$replace?'Correction of expense '.$replace:null]);

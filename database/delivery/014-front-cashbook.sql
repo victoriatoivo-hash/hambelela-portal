@@ -1,0 +1,27 @@
+CREATE TABLE IF NOT EXISTS delivery_cashbook_start (
+ id TINYINT UNSIGNED PRIMARY KEY,
+ started_at DATETIME NOT NULL,
+ last_prior_ledger_id BIGINT UNSIGNED NOT NULL,
+ opening_cents BIGINT UNSIGNED NULL,
+ opened_at DATETIME NULL,
+ opened_by INT NULL,
+ FOREIGN KEY (opened_by) REFERENCES ops_employees(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+INSERT IGNORE INTO delivery_cashbook_start(id,started_at,last_prior_ledger_id)
+ SELECT 1,UTC_TIMESTAMP(),COALESCE(MAX(id),0) FROM delivery_ledger;
+
+CREATE TABLE IF NOT EXISTS delivery_cashbook_receipts (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ delivery_id BIGINT UNSIGNED NOT NULL,
+ order_reference VARCHAR(190) NOT NULL,
+ fee_snapshot_cents BIGINT UNSIGNED NOT NULL,
+ amount_cents BIGINT UNSIGNED NOT NULL,
+ note VARCHAR(500) NOT NULL,
+ employee_id INT NOT NULL,
+ recorded_at DATETIME NOT NULL,
+ KEY cashbook_delivery(delivery_id,id),
+ KEY cashbook_posted(recorded_at,id),
+ FOREIGN KEY (delivery_id) REFERENCES delivery_jobs(id),
+ FOREIGN KEY (employee_id) REFERENCES ops_employees(id),
+ CHECK(amount_cents>0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

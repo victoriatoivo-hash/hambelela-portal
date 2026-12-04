@@ -10,6 +10,7 @@ final class DeliveryPolicy
         if (empty($actor['active']) || (int)($actor['id']??0)<1) return false;
         if (($actor['kind']??'')!=='employee') return false;
         $role=$actor['role']??'';
+        if($permission==='delivery_cashbook_manage')return in_array($role,['owner_admin','front_desk_admin','front_desk_admin_employee'],true);
         $permissions=['delivery_view','delivery_arrange','delivery_view_assigned','delivery_drive',
             'delivery_collect','delivery_reconcile','delivery_accounting_view','delivery_accounting_manage',
             'delivery_accounting_expenses_manage','delivery_rates_manage','delivery_partner_manage','delivery_driver_manage'];

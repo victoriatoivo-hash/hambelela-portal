@@ -5,10 +5,10 @@ namespace Hambelela\Delivery;
 
 final class PortalShell
 {
-    public static function begin(bool $accounting = false, bool $operations = false): void
+    public static function begin(bool $accounting = false, bool $operations = false, bool $cashbook = false): void
     {
         ob_start();
-        register_shutdown_function(static function () use ($accounting, $operations): void {
+        register_shutdown_function(static function () use ($accounting, $operations, $cashbook): void {
             $html = (string) ob_get_clean();
             if (!preg_match('~<body([^>]*)>(.*)</body>~s', $html, $body)) { echo $html; return; }
             preg_match('~<title>(.*?)</title>~s', $html, $title);
@@ -31,6 +31,13 @@ final class PortalShell
             if ($operations) $extraStylesheets[] = ['path'=>'assets/css/delivery-operations.css','version'=>(string)filemtime(BASE_PATH.'/assets/css/delivery-operations.css')];
             $extraStylesheets[] = ['path'=>'assets/css/delivery-controls.css','version'=>(string)filemtime(BASE_PATH.'/assets/css/delivery-controls.css')];
             if(strpos($body[2],'delivery-workspace')!==false)$extraStylesheets[]=['path'=>'assets/css/delivery-workspace.css','version'=>(string)filemtime(BASE_PATH.'/assets/css/delivery-workspace.css')];
+            if ($cashbook) {
+                $extraStylesheets = [$extraStylesheets[0]];
+                foreach (['bookkeeping-essentials', 'delivery-cashbook'] as $name) {
+                    $path = 'assets/css/'.$name.'.css';
+                    $extraStylesheets[] = ['path'=>$path, 'version'=>(string)filemtime(BASE_PATH.'/'.$path)];
+                }
+            }
             ob_start();
             require BASE_PATH.'/shared/header.php';
             require BASE_PATH.'/shared/ess-sidebar.php';

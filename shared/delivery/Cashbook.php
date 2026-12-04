@@ -1,0 +1,84 @@
+<?php
+declare(strict_types=1);
+namespace Hambelela\Delivery;
+
+/** The desk records custody separately from order settlement or driver collection. */
+final class Cashbook
+{
+    public const FEE = "CASE WHEN j.source='partner' THEN j.fee_cents ELSE j.fee_order_component_cents END";
+    public const REFERENCE = "COALESCE(NULLIF(o.order_number,''),NULLIF(j.partner_reference,''),j.public_reference)";
+    public const ELIGIBLE = "j.status NOT IN ('cancelled','failed')";
+    // Legacy receipts reduce the outstanding fee, but never post a second inflow to this book.
+    public const PRIOR = "LEAST(".self::FEE.",GREATEST(0,COALESCE((SELECT SUM(l.amount_cents)
+        FROM delivery_ledger l WHERE l.delivery_id=j.id AND l.account='fee_received' AND l.id<=b.last_prior_ledger_id),0)))";
+
+    private \PDO $db;
+    public function __construct(\PDO $db){$this->db=$db;}
+
+    private function rows(string $sql,array $params=[]):array
+    {
+        $query=$this->db->prepare($sql);
+        $query->execute($params);
+        return $query->fetchAll(\PDO::FETCH_ASSOC);
+    }
+
+    private const JOBS=" FROM delivery_jobs j CROSS JOIN delivery_cashbook_start b
+        LEFT JOIN ops_orders o ON o.id=j.order_id
+        LEFT JOIN delivery_partners p ON p.id=j.partner_id
+        LEFT JOIN (SELECT delivery_id,SUM(amount_cents) received FROM delivery_cashbook_receipts GROUP BY delivery_id) r ON r.delivery_id=j.id
+        WHERE b.id=1 AND ".self::ELIGIBLE." AND ".self::FEE.">COALESCE(r.received,0)+".self::PRIOR;
+
+    public function pendingCount():int
+    {
+        $today=(new \DateTimeImmutable('today',new \DateTimeZone('Africa/Windhoek')))->format('Y-m-d');
+        return (int)$this->rows('SELECT COUNT(*) n'.self::JOBS.' AND (j.scheduled_date<=? OR j.delivered_at IS NOT NULL)',[$today])[0]['n'];
+    }
+
+    // A delivery-accounting expense and its reversal already have immutable ledger entries.
+    // The opening float covers expenses incurred before this book started.
+    private const MOVEMENTS="SELECT c.recorded_at stamp,1 kind,c.id,c.order_reference reference,
+            c.amount_cents amount,c.employee_id,c.note description
+        FROM delivery_cashbook_receipts c
+        UNION ALL SELECT b.opened_at,0,b.id,'Opening float',b.opening_cents,b.opened_by,'Opening cash counted'
+            FROM delivery_cashbook_start b WHERE b.opened_at IS NOT NULL
+        UNION ALL SELECT IF(l.reversal_of IS NULL,x.paid_at,x.reversed_at),2,l.id,x.category,-l.amount_cents,l.employee_id,
+            CASE WHEN l.reversal_of IS NULL THEN x.description ELSE CONCAT('Reversal: ',COALESCE(l.reason,x.description)) END
+            FROM delivery_ledger l JOIN delivery_expenses x ON x.id=l.expense_id
+            JOIN delivery_cashbook_start b ON b.id=1 AND x.paid_at>=b.started_at
+            WHERE l.account='expense_paid'";
+
+    public function sheet(string $from,string $to,int $pendingPage,int $historyPage):array
+    {
+        AccountingService::date($from);
+        AccountingService::date($to);
+        if($from>$to)throw new \DomainException('Choose an end date on or after the start date.');
+        $local=new \DateTimeZone('Africa/Windhoek');
+        $utc=new \DateTimeZone('UTC');
+        $start=(new \DateTimeImmutable($from,$local))->setTimezone($utc)->format('Y-m-d H:i:s');
+        $end=(new \DateTimeImmutable($to,$local))->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s');
+        $p=(max(1,min(1000000,$pendingPage))-1)*50;
+        $h=(max(1,min(1000000,$historyPage))-1)*50;
+        $movements=self::MOVEMENTS;
+        $this->db->beginTransaction();
+        try {
+            $book=$this->rows('SELECT * FROM delivery_cashbook_start WHERE id=1')[0];
+            $fees=$this->rows('SELECT j.id,'.self::REFERENCE.' reference,COALESCE(p.name,\'Hambelela\') source,j.status,j.fee_payer,j.scheduled_date,'
+                .self::FEE." fee,".self::PRIOR." prior_received,COALESCE(r.received,0) received".self::JOBS." ORDER BY j.scheduled_date,j.id LIMIT 51 OFFSET $p");
+            $balance=$this->rows("SELECT COALESCE(SUM(IF(kind<>0 AND stamp<?,amount,0)),0) opening,
+                COALESCE(SUM(IF(kind<>0 AND stamp>=? AND stamp<? AND amount>0,amount,0)),0) cash_in,
+                COALESCE(SUM(IF(stamp>=? AND stamp<? AND amount<0,-amount,0)),0) cash_out
+                FROM ($movements) m",[$start,$start,$end,$start,$end])[0];
+            if($book['started_at']<$end && $book['opening_cents']!==null){
+                $balance['opening']+=(int)$book['opening_cents'];
+            }
+            $history=$this->rows("SELECT m.*,e.full_name,
+                SUM(IF(kind=0,0,amount)) OVER(ORDER BY stamp,kind,m.id ROWS UNBOUNDED PRECEDING) period_balance
+                FROM ($movements) m LEFT JOIN ops_employees e ON e.id=m.employee_id
+                WHERE stamp>=? AND stamp<? ORDER BY stamp DESC,kind DESC,m.id DESC LIMIT 51 OFFSET $h",[$start,$end]);
+            $delivered=(int)$this->rows("SELECT COUNT(*) n FROM delivery_jobs WHERE status IN ('delivered','awaiting_reconciliation','completed')
+                AND COALESCE(delivered_at,completed_at)>=? AND COALESCE(delivered_at,completed_at)<?",[$start,$end])[0]['n'];
+            $this->db->commit();
+            return compact('book','fees','balance','history','delivered');
+        }catch(\Throwable $e){$this->db->rollBack();throw $e;}
+    }
+}
