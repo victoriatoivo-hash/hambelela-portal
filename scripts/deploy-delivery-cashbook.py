@@ -64,7 +64,8 @@ def replace(path,expected,data):
 def merge(path,live):
     target=Path(path).read_bytes()
     if live==target:return target
-    old=subprocess.run(['git','show',BASE+':'+path],capture_output=True)
+    base_object='320a1444bc2fd4c5ed6b3d0b5be5a56e9da2b7ec' if path=='shared/delivery/PortalShell.php' else BASE+':'+path
+    old=subprocess.run(['git','show',base_object],capture_output=True)
     if old.returncode:
         if live is not None:raise RuntimeError('Existing unrelated file '+path)
         return target
