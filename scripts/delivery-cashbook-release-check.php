@@ -16,7 +16,7 @@ try{
     if('__RELEASE_MODE__'==='deploy'){
         require BASE_PATH.'/shared/delivery/AccountingService.php';
         require BASE_PATH.'/shared/delivery/CashbookHistory.php';
-        $migration=file_get_contents(BASE_PATH.'/database/delivery/014-front-cashbook.sql');
+        $migration=base64_decode('__MIGRATION_SQL__',true);
         if(hash('sha256',$migration)!=='__MIGRATION_HASH__')throw new RuntimeException('Unexpected migration');
         foreach(explode(';',$migration) as $sql)if(trim($sql)!=='')$db->exec($sql);
         \Hambelela\Delivery\CashbookHistory::load($db);

@@ -1,4 +1,5 @@
 """Publish only the approved delivery cashbook delta. Preserve concurrent portal changes."""
+import base64
 import ftplib
 import hashlib
 import io
@@ -18,7 +19,7 @@ import urllib.request
 
 BASE='6dc004ba75a108975eed29275a3f11988d21c59e'
 FILES=(
-    'database/delivery/014-front-cashbook.sql','shared/delivery/Cashbook.php','shared/delivery/CashbookHistory.php',
+    'shared/delivery/Cashbook.php','shared/delivery/CashbookHistory.php',
     'assets/css/delivery-cashbook.css','assets/css/delivery-cashbook-reminder.css','assets/js/delivery-cashbook.js','assets/js/delivery-cashbook-reminder.js',
     'shared/delivery/DeliveryPolicy.php','shared/delivery/PartnerAccess.php','shared/delivery/PartnerShell.php',
     'shared/delivery/PortalShell.php','shared/delivery/AccountingService.php',
@@ -82,7 +83,8 @@ def db_check(mode):
     token=secrets.token_urlsafe(40)
     name='apps/delivery/cashbook-release-'+secrets.token_hex(16)+'.php'
     template=Path('scripts/delivery-cashbook-release-check.php').read_text()
-    data=template.replace('__RELEASE_HASH__',hashlib.sha256(token.encode()).hexdigest()).replace('__RELEASE_EXPIRY__',str(int(time.time())+480)).replace('__RELEASE_MODE__',mode).replace('__MIGRATION_HASH__',hashlib.sha256(Path(FILES[0]).read_bytes()).hexdigest()).encode()
+    migration=Path('database/delivery/014-front-cashbook.sql').read_bytes()
+    data=template.replace('__MIGRATION_SQL__',base64.b64encode(migration).decode()).replace('__RELEASE_HASH__',hashlib.sha256(token.encode()).hexdigest()).replace('__RELEASE_EXPIRY__',str(int(time.time())+480)).replace('__RELEASE_MODE__',mode).replace('__MIGRATION_HASH__',hashlib.sha256(migration).hexdigest()).encode()
     replace(name,None,data)
     try:
         request=urllib.request.Request('https://portal.hambelelaorganic.com/'+name,data=urllib.parse.urlencode({'token':token}).encode())
@@ -99,12 +101,16 @@ before={}
 after={}
 published=[]
 try:
+    conflicts=[]
     for path in FILES:
         before[path]=read(path)
-        after[path]=merge(path,before[path])
+        try:after[path]=merge(path,before[path])
+        except RuntimeError as error:
+            print(error,flush=True);conflicts.append(path);continue
         if path.endswith('.php'):subprocess.run(['php','-l'],input=after[path],check=True,stdout=subprocess.DEVNULL)
         if path.endswith('.js'):subprocess.run(['node','--check'],input=after[path],check=True,stdout=subprocess.DEVNULL)
         print('Validated',path,flush=True)
+    if conflicts:raise RuntimeError('Unresolved live changes: '+', '.join(conflicts))
     db_check('preflight')
     if MODE=='deploy':
         for path in FILES:
