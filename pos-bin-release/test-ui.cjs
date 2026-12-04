@@ -5,8 +5,9 @@ async function fixture(){
  ctx.el=(tag,props={},kids=[])=>({tag,props,kids,disabled:false,textContent:''});
  ctx.orderCustomerName=()=>'<Customer>';ctx.fmt=()=>'N$125.00';ctx.openModal=(title,body)=>{ctx.modal={title,body};};
  ctx.showOrderDetail=o=>calls.push(['keep',o.id]);ctx.closeModal=()=>calls.push(['close']);ctx.redraw=()=>calls.push(['redraw']);ctx.fetchOrders=o=>calls.push(['refresh',o]);ctx.toast=(s,t)=>calls.push(['toast',s,t]);
- ctx.api=(path,opts)=>{calls.push(['api',path,opts]);return Promise.resolve(ctx.result??{ok:true,status:'trash',live_orders:'trash'});};
+ ctx.api=(path,opts)=>{if(path==='/order-bin-status')return Promise.resolve({ok:true,ready:true});calls.push(['api',path,opts]);return Promise.resolve(ctx.result??{ok:true,status:'trash',live_orders:'trash'});};
  vm.createContext(ctx);vm.runInContext(source,ctx);ctx.showDeleteOrderModal({id:42,number:'42',total:125});
+ await new Promise(r=>setImmediate(r));
  const actions=ctx.modal.body.kids.at(-1).kids;
  return {ctx,calls,keep:actions[0],remove:actions[1],error:ctx.modal.body.kids[3]};
 }
@@ -19,3 +20,4 @@ const flush=()=>new Promise(r=>setImmediate(r));
  f=await fixture();f.ctx.result={ok:true,status:'trash'};f.remove.props.onClick();await flush();assert.equal(f.ctx.S.orders.length,2);assert.match(f.error.textContent,/not confirmed/);
  console.log('PASS UI: confirmation, cancel, offline, repeat clicks, matching order ID, confirmed two-system deletion, refresh, error recovery');
 })();
+
