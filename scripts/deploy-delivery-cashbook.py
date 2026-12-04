@@ -88,7 +88,8 @@ def db_check(mode):
     data=template.replace('__MIGRATION_SQL__',base64.b64encode(migration).decode()).replace('__RELEASE_HASH__',hashlib.sha256(token.encode()).hexdigest()).replace('__RELEASE_EXPIRY__',str(int(time.time())+480)).replace('__RELEASE_MODE__',mode).replace('__MIGRATION_HASH__',hashlib.sha256(migration).hexdigest()).encode()
     replace(name,None,data)
     try:
-        request=urllib.request.Request('https://portal.hambelelaorganic.com/'+name,data=urllib.parse.urlencode({'token':token}).encode())
+        request=urllib.request.Request('https://portal.hambelelaorganic.com/'+name,data=urllib.parse.urlencode({'token':token}).encode(),
+            headers={'User-Agent':'Hambelela-Deployment-Validator/1.0','Content-Type':'application/x-www-form-urlencoded'})
         try:
             with urllib.request.urlopen(request,timeout=60) as response:result=json.load(response)
         except urllib.error.HTTPError as error:
