@@ -23,6 +23,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  portal-message-delivery:
+    if: github.ref == 'refs/heads/codex/portal-message-delivery' && inputs.approved_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tested four-file release
+        run: |
+          git diff --exit-code 1e1488838b8ab461c6d81bacd704b80960749300 HEAD -- shared/acknowledgments/Mailbox.php apps/acknowledgments/api.php assets/js/ack-inbox.js assets/js/acknowledgments-popup.js
+          php -l shared/acknowledgments/Mailbox.php
+          php -l apps/acknowledgments/api.php
+          node --check assets/js/ack-inbox.js
+          node --check assets/js/acknowledgments-popup.js
+      - name: Check live baselines, publish and read back the messaging files
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          STAGE: ${{ inputs.contact_stage }}
+        run: python3 scripts/deploy-ack-contact-design.py "$STAGE" "$GITHUB_SHA"
   owner-inbox-delete:
     if: (github.ref == 'refs/heads/codex/owner-inbox-delete' || github.ref == 'refs/heads/codex/owner-chat-list-delete') && inputs.approved_sha == github.sha
     runs-on: ubuntu-latest
