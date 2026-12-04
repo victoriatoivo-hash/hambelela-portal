@@ -41,7 +41,7 @@
                 heading.id = 'cashbook-reminder-heading';
                 heading.textContent = 'Confirm delivery cash';
                 dialog.setAttribute('aria-labelledby', heading.id);
-                note.textContent = pending + (pending === 1 ? ' delivery fee is' : ' delivery fees are') + ' awaiting confirmation. Record the amount you actually received.';
+                note.textContent = pending + (pending === 1 ? ' delivery fee is' : ' delivery fees are') + ' awaiting confirmation. Confirm the receipt date when the cash reaches the delivery fund.';
                 open.href = book.href + '#pending'; open.textContent = 'Review pending fees'; open.className = 'button primary';
                 later.type = 'button'; later.textContent = 'Remind me later'; later.className = 'button';
                 later.onclick = () => dialog.close();

@@ -44,12 +44,15 @@ final class AccountingService
     public function receiveFee(array $actor,string $uuid,array $body):array
     {
         $id=(int)($body['delivery_id']??0);
-        $cents=DeliveryPolicy::cents((string)($body['amount']??''));
-        $receivedAt=Cashbook::effectiveTime((string)($body['effective_time']??''));
+        $day=self::date((string)($body['received_date']??''));
+        $zone=new \DateTimeZone('Africa/Windhoek');
+        $today=(new \DateTimeImmutable('now',$zone))->format('Y-m-d');
+        if($day<Cashbook::CONFIRM_FROM || $day>$today)throw new \DomainException('Choose a receipt date from 4 December 2026 through today.');
+        $receivedAt=$day===$today?null:(new \DateTimeImmutable($day,$zone))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         $expected=(int)($body['remaining']??-1);
         $note=trim((string)($body['note']??''));
-        if($cents<=0||strlen($note)>500)throw new \DomainException('Enter a positive amount and a note of up to 500 bytes.');
-        return $this->run($actor,'delivery_cashbook_manage',$uuid,'cashbook_receipt',[$id,$cents,$expected,$note,$receivedAt],function()use($actor,$id,$cents,$expected,$note,$receivedAt){
+        if(strlen($note)>500)throw new \DomainException('Enter a note of up to 500 bytes.');
+        return $this->run($actor,'delivery_cashbook_manage',$uuid,'confirm_delivery_fee',[$id,$expected,$note,$day],function()use($actor,$id,$expected,$note,$receivedAt){
             $jobs=$this->rows('SELECT '.Cashbook::FEE.' fee,'.Cashbook::REFERENCE.' reference
                 FROM delivery_jobs j LEFT JOIN ops_orders o ON o.id=j.order_id CROSS JOIN delivery_cashbook_start b
                 WHERE j.id=? AND b.id=1 AND '.Cashbook::ELIGIBLE.' FOR UPDATE',[$id]);
@@ -59,51 +62,15 @@ final class AccountingService
             $prior=array_merge($prior,$bookFees);
             $fee=(int)$jobs[0]['fee'];
             $remaining=$fee-array_sum(array_column($prior,'amount_cents'));
-            if($remaining!==$expected || $cents>$remaining)throw new \DomainException('Check the remaining delivery fee before confirming. Product cash belongs in the separate handover.');
-            if($cents<$remaining && $note==='')throw new \DomainException('Explain the short payment. The difference will stay pending.');
+            if($remaining<=0 || $remaining!==$expected)throw new \DomainException('Check the remaining delivery fee before confirming. Product cash belongs in the separate handover.');
             $this->write('INSERT INTO delivery_cashbook_receipts(delivery_id,order_reference,fee_snapshot_cents,amount_cents,note,employee_id,received_at,recorded_at) VALUES(?,?,?,?,?,?,COALESCE(?,UTC_TIMESTAMP()),UTC_TIMESTAMP())',
-                [$id,$jobs[0]['reference'],$fee,$cents,$note,$actor['id'],$receivedAt]);
-            return ['delivery_id'=>$id,'receipt_id'=>(int)$this->db->lastInsertId(),'amount_cents'=>$cents,'remaining'=>$remaining-$cents];
+                [$id,$jobs[0]['reference'],$fee,$remaining,$note,$actor['id'],$receivedAt]);
+            return ['delivery_id'=>$id,'receipt_id'=>(int)$this->db->lastInsertId(),'amount_cents'=>$remaining,'remaining'=>0];
         });
     }
     public function confirmBookkeepingFee(array $actor,string $uuid,array $body):array
     {
-        $id=(int)($body['source_id']??0);
-        $skip=($body['action']??'')==='skip_bookkeeping';
-        $done=$skip || !empty($body['reviewed']);
-        $reference=$skip?'':trim((string)($body['order_reference']??''));
-        $amount=$skip?0:DeliveryPolicy::cents((string)($body['amount']??''));
-        $expected=(int)($body['available']??-1);
-        $external=$skip || !empty($body['no_job']);
-        if($id<1 || (!$skip && $amount<=0) || strlen($reference)>190 || ($reference===''&&!$external)){
-            throw new \DomainException('Enter the delivery portion and its order number, or confirm that no portal delivery exists.');
-        }
-        return $this->run($actor,'delivery_cashbook_manage',$uuid,'bookkeeping_fee',[$id,$reference,$amount,$expected,$external,$done,$skip],function()use($actor,$id,$reference,$amount,$expected,$external,$done,$skip){
-            $sources=$this->rows('SELECT k.transaction_date,ROUND(k.cash_in*100) cents'.Cashbook::SOURCE_ROWS.' AND k.id=? FOR UPDATE',[$id]);
-            if(!$sources)throw new \DomainException('This Bookkeeping entry is no longer available.');
-            $previous=$this->rows('SELECT order_reference,amount_cents FROM delivery_cashbook_bookkeeping_fees WHERE bookkeeping_id=? FOR UPDATE',[$id]);
-            $available=(int)$sources[0]['cents']-array_sum(array_column($previous,'amount_cents'));
-            if($expected!==$available || $amount>$available)throw new \DomainException('The remaining Bookkeeping amount changed. Check it again.');
-            $job=null;
-            if($reference!==''){
-                $jobs=$this->rows('SELECT j.id,'.Cashbook::REFERENCE.' reference,'.Cashbook::FEE.' fee FROM delivery_jobs j LEFT JOIN ops_orders o ON o.id=j.order_id
-                    WHERE ('.Cashbook::REFERENCE.'=? OR j.public_reference=?) AND '.Cashbook::ELIGIBLE.' FOR UPDATE',[$reference,$reference]);
-                if(count($jobs)>1)throw new \DomainException('Several deliveries match. Use the unique delivery reference.');
-                $job=$jobs[0]??null;
-            }
-            if(!$job&&!$external)throw new \DomainException('No eligible delivery matched. Check the order number.');
-            if($job){
-                $normal=$this->rows('SELECT amount_cents FROM delivery_cashbook_receipts WHERE delivery_id=? FOR UPDATE',[$job['id']]);
-                $linked=$this->rows('SELECT amount_cents FROM delivery_cashbook_bookkeeping_fees WHERE delivery_id=? FOR UPDATE',[$job['id']]);
-                if($amount>(int)$job['fee']-array_sum(array_column(array_merge($normal,$linked),'amount_cents')))throw new \DomainException('This exceeds the outstanding delivery fee.');
-            }
-            $label=$skip?'Reviewed balance #'.$id:($job['reference']??($reference!==''?$reference:'Bookkeeping #'.$id));
-            foreach($previous as $row)if(strcasecmp($row['order_reference'],$label)===0)throw new \DomainException('This fee has already been confirmed for that reference.');
-            $stamp=(new \DateTimeImmutable($sources[0]['transaction_date'],new \DateTimeZone('Africa/Windhoek')))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-            $this->write('INSERT INTO delivery_cashbook_bookkeeping_fees(bookkeeping_id,delivery_id,order_reference,amount_cents,received_at,confirmed_at,confirmed_by,source_reviewed) VALUES(?,?,?,?,?,UTC_TIMESTAMP(),?,?)',
-                [$id,$job['id']??null,$label,$amount,$stamp,$actor['id'],(int)$done]);
-            return ['bookkeeping_id'=>$id,'delivery_id'=>$job['id']??null,'fee_cents'=>$amount,'order_reference'=>$label];
-        });
+        throw new \DomainException('Refresh the cashbook. Historical delivery payouts are included automatically.');
     }
     public function saveZone(array $actor,string $uuid,array $body):array
     {

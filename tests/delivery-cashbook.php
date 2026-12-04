@@ -33,6 +33,9 @@ try{
     $db->exec("INSERT INTO delivery_ledger(event_key,delivery_id,account,amount_cents,employee_id)
         VALUES ('historical-partial',3,'fee_received',2000,1)");
     $db->exec($migration);$db->exec($migration);
+    $db->exec("ALTER TABLE ops_orders ADD shipping_total DECIMAL(12,2) NULL, ADD shipping_tax_total DECIMAL(12,2) NULL;
+        CREATE TABLE ops_cash_book_entries(id INT PRIMARY KEY,transaction_date DATETIME,description VARCHAR(190),cash_in DECIMAL(12,2),cash_out DECIMAL(12,2),status VARCHAR(30),archived_at DATETIME,recorded_by INT);
+        INSERT INTO delivery_events(delivery_id,event_type,employee_id,metadata_json) VALUES(3,'arranged',2,JSON_OBJECT('shipping_verification',JSON_OBJECT('included_cents',0)))");
     $owner=['id'=>1,'role'=>'owner_admin','kind'=>'employee','active'=>true];
     $front=['id'=>2,'role'=>'front_desk_admin_employee','kind'=>'employee','active'=>true];
     $driver=['id'=>3,'role'=>'delivery_driver','kind'=>'employee','active'=>true];
@@ -43,12 +46,14 @@ try{
     ok($r->pendingCount()===2 && (int)$report()['balance']['cash_in']===0,'pending fees do not enter the fund');
     $w->openingCash($front,uuid(),'100');
     denied(function()use($w,$owner){$w->openingCash($owner,uuid(),'100');},'opening float cannot be posted twice');
-    $body=['delivery_id'=>1,'remaining'=>3500,'amount'=>'15','note'=>'Balance with driver'];$request=uuid();
+    $db->exec("INSERT INTO delivery_cashbook_receipts(delivery_id,order_reference,fee_snapshot_cents,amount_cents,note,employee_id,received_at,recorded_at)
+        VALUES(1,'WC-42',3500,1500,'Previously confirmed',2,UTC_TIMESTAMP(),UTC_TIMESTAMP())");
+    $body=['delivery_id'=>1,'remaining'=>2000,'received_date'=>$day,'note'=>'Driver handover'];
+    $request=uuid();
     $first=$w->receiveFee($front,$request,$body);
-    ok($first===$w->receiveFee($front,$request,$body) && $first['remaining']===2000,'partial receipts survive retries and keep the remainder pending');
+    ok($first===$w->receiveFee($front,$request,$body) && $first['amount_cents']===2000 && $first['remaining']===0,'confirmation computes only the outstanding invoice fee and is idempotent');
     denied(function()use($w,$owner,$body){$w->receiveFee($owner,uuid(),$body);},'second cashier cannot confirm stale amount');
-    $w->receiveFee($owner,uuid(),['delivery_id'=>1,'remaining'=>2000,'amount'=>'20']);
-    $partnerPayment=['delivery_id'=>2,'remaining'=>4700,'amount'=>'47'];
+    $partnerPayment=['delivery_id'=>2,'remaining'=>4700,'received_date'=>$day];
     denied(function()use($w,$driver,$partnerPayment){$w->receiveFee($driver,uuid(),$partnerPayment);},'driver cannot confirm front desk cash');
     $w->receiveFee($front,uuid(),$partnerPayment);
     $expense=$w->expense($front,uuid(),['date'=>$day,'description'=>'Petrol for deliveries','category'=>'Fuel','amount'=>'12','paid'=>true],true);
@@ -69,26 +74,34 @@ try{
           (3,'cash_handover',2,JSON_OBJECT('receipt_id',1,'expected_cents',11000,'counted_cents',11000),'2026-11-30 22:01:00'),
           (3,'cash_handover',2,JSON_OBJECT('receipt_id',1,'expected_cents',11000,'counted_cents',11000),'2026-11-30 22:02:00')");
     ok(\Hambelela\Delivery\CashbookHistory::load($db)===1 && \Hambelela\Delivery\CashbookHistory::load($db)===0,'confirmed handover imports its fee only, once, with the historical receiver');
-    $w->receiveFee($front,uuid(),['delivery_id'=>3,'remaining'=>3000,'amount'=>'30','effective_time'=>'2026-12-01T11:20']);
+    denied(function()use($w,$front){$w->receiveFee($front,uuid(),['delivery_id'=>3,'remaining'=>3000,'received_date'=>'2026-12-03']);},'per-delivery confirmation cannot overlap the batch payout dates');
+    $db->exec("UPDATE delivery_jobs SET scheduled_date='2026-12-03' WHERE id=3");
+    ok(!$report()['fees'],'prior-day delivery stays outside confirmation queue and reminders');
+    $db->exec("INSERT INTO ops_cash_book_entries VALUES
+      (10,'2026-12-01 13:00','Deliveries for Monday',1700,520,'active',NULL,2),
+      (11,'2026-12-02 12:45','Moses delivery for Tuesday',0,520,'active',NULL,2),
+      (12,'2026-12-03 14:00','Moses delivery',1000,280,'active',NULL,2),
+      (13,'2026-12-03 09:00','Moses delivery',185,0,'active',NULL,2),
+      (14,'2026-12-03 16:00','Petrol for Moses delivery',0,100,'active',NULL,2),
+      (15,'2026-12-04 08:00','Moses delivery',0,120,'active',NULL,2),
+      (16,'2026-11-30 23:59','Moses delivery',0,60,'active',NULL,2),
+      (17,'2026-12-03 14:00','Moses delivery',0,90,'active',UTC_TIMESTAMP(),2)");
+    $history=$r->sheet('2026-12-01','2026-12-03',1,1);
+    $payouts=array_filter($history['history'],static function($m){return (int)$m['kind']===4;});
+    ok(count($payouts)===3 && array_sum(array_column($payouts,'amount'))===132000 && $payouts===array_filter($r->sheet('2026-12-01','2026-12-03',1,1)['history'],static function($m){return (int)$m['kind']===4;}),'historical delivery cash-out amounts appear as driver-fund inflows once per source');
+    ok((bool)array_filter($payouts,static function($m){return $m['reference']==='Bookkeeping #10' && $m['stamp']==='2026-12-01 11:00:00' && $m['amount']==52000;}),'source reference, original date and fee-only amount are preserved');
+    $db->exec("UPDATE delivery_jobs SET scheduled_date=CURRENT_DATE,fee_order_component_cents=0 WHERE id=3;
+        DELETE FROM delivery_events WHERE delivery_id=3 AND event_type='arranged'");
+    $j=$report()['fees'][0];
+    ok($j['fee']==4000 && $j['customer_name']==='C','unspecified fee defaults to N$40 and the order includes the customer');
+    $db->exec("UPDATE ops_orders SET shipping_total=55, shipping_tax_total=1 WHERE id=2");
+    ok($report()['fees'][0]['fee']==5600,'invoice shipping and tax override the default');
+    $w->receiveFee($front,uuid(),['delivery_id'=>3,'remaining'=>3600,'received_date'=>$day,'amount'=>'9999']);
+    ok(!$report()['fees'],'a client amount cannot override the server-calculated balance');
     $w->expense($front,uuid(),['date'=>'2026-12-01','effective_time'=>'2026-12-01T12:00','category'=>'Fuel','description'=>'Historical petrol','amount'=>'5','paid'=>true],true);
-    $historical=$r->sheet('2026-12-01','2026-12-01',1,1)['history'];
-    ok((bool)array_filter($historical,static function($m){return $m['stamp']==='2026-12-01 09:20:00' && $m['logged_at']>$m['stamp'] && $m['amount']==3000;}),'backdated receipt preserves actual receipt time and posting time');
-    ok((bool)array_filter($historical,static function($m){return $m['stamp']==='2026-12-01 10:00:00' && $m['amount']==-500;}),'backdated petrol belongs to the correct statement date');
-    denied(function(){Cashbook::effectiveTime('2026-11-30T23:59');},'dates before 1 December are rejected');
-    $db->exec("CREATE TABLE ops_cash_book_entries(id INT PRIMARY KEY,description TEXT,notes TEXT,created_by_name VARCHAR(190),transaction_date DATETIME,archived_at DATETIME,status VARCHAR(40),source VARCHAR(80),transaction_type VARCHAR(40),cash_in DECIMAL(12,2));
-        INSERT INTO ops_cash_book_entries VALUES(10,'Driver fee and goods','Order WC-43','Front','2026-12-01 11:00:00',NULL,'active','manual_cash_entry','cash_in',140),
-          (11,'Stock purchase','','Front','2026-12-01 12:00:00',NULL,'active','manual_cash_entry','cash_in',90)");
-    ok(count($r->historicalSources())===1,'only relevant historical cash-in records appear for review');
-    denied(function()use($w,$front){$w->confirmBookkeepingFee($front,uuid(),['source_id'=>10,'available'=>14000,'order_reference'=>'WC-43','amount'=>'40']);},'a previously confirmed delivery cannot be paid twice through Bookkeeping');
-    $db->exec("UPDATE delivery_jobs SET fee_order_component_cents=9000,fee_cents=9000 WHERE id=3");
-    $request=uuid();$source=['source_id'=>10,'available'=>14000,'order_reference'=>'WC-43','amount'=>'40'];
-    $linked=$w->confirmBookkeepingFee($front,$request,$source);
-    ok($w->confirmBookkeepingFee($front,$request,$source)===$linked && !$report()['fees'] && (int)$r->historicalSources()[0]['available']===10000,'confirm only the delivery portion, clear its pending order, and preserve the product remainder');
-    denied(function()use($w,$front){$w->receiveFee($front,uuid(),['delivery_id'=>3,'remaining'=>4000,'amount'=>'40']);},'normal receipt entry also respects confirmed Bookkeeping fees');
     $historic=$r->sheet('2026-12-01','2026-12-01',1,1)['history'];
-    ok((bool)array_filter($historic,static function($m){return $m['kind']==3 && $m['amount']==4000 && $m['stamp']==='2026-12-01 09:00:00';}),'Bookkeeping amount carries its original date through to the statement');
-    $w->confirmBookkeepingFee($front,uuid(),['source_id'=>10,'available'=>10000,'action'=>'skip_bookkeeping']);
-    ok(!$r->historicalSources() && count($r->sheet('2026-12-01','2026-12-01',1,1)['history'])===count($historic),'reviewed product remainder clears without a cash movement');
+    ok((bool)array_filter($historic,static function($m){return $m['stamp']==='2026-12-01 10:00:00' && $m['amount']==-500;}),'backdated petrol belongs to the correct statement date');
+    denied(function(){Cashbook::effectiveTime('2026-11-30T23:59');},'expense dates before 1 December are rejected');
     $access=new PartnerAccess($db);$access->install();
     $db->exec("
         INSERT INTO delivery_partner_access(user_id,role_key) VALUES(1,'partner_admin'),(2,'partner_admin')");

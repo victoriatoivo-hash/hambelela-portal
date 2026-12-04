@@ -5,9 +5,18 @@ namespace Hambelela\Delivery;
 /** The desk records custody separately from order settlement or driver collection. */
 final class Cashbook
 {
-    public const FEE = "CASE WHEN j.source='partner' THEN j.fee_cents ELSE j.fee_order_component_cents END";
+    public const FEE = "CASE
+        WHEN j.source='partner' THEN COALESCE(j.fee_cents,4000)
+        WHEN j.fee_order_component_cents>0 OR j.additional_delivery=1 THEN j.fee_order_component_cents
+        WHEN EXISTS(SELECT 1 FROM delivery_events v WHERE v.delivery_id=j.id AND v.event_type='arranged'
+            AND (JSON_UNQUOTE(JSON_EXTRACT(v.metadata_json,'$.shipping_verification.included_cents'))='0'
+              OR JSON_UNQUOTE(JSON_EXTRACT(v.metadata_json,'$.order_dispatch.fee_snapshot_cents'))='0')) THEN 0
+        WHEN COALESCE(o.shipping_total,0)+COALESCE(o.shipping_tax_total,0)>0
+            THEN ROUND((COALESCE(o.shipping_total,0)+COALESCE(o.shipping_tax_total,0))*100)
+        ELSE 4000 END";
     public const REFERENCE = "COALESCE(NULLIF(o.order_number,''),NULLIF(j.partner_reference,''),j.public_reference)";
-    public const ELIGIBLE = "j.status NOT IN ('cancelled','failed') AND (j.scheduled_date>='2026-12-01' OR j.delivered_at>='2026-11-30 22:00:00')";
+    public const CONFIRM_FROM = '2026-12-04';
+    public const ELIGIBLE = "j.status NOT IN ('cancelled','failed') AND j.scheduled_date>='".self::CONFIRM_FROM."'";
     public const FIRST_DAY = '2026-12-01';
     public static function effectiveTime(string $value):?string
     {
@@ -30,19 +39,15 @@ final class Cashbook
         return $query->fetchAll(\PDO::FETCH_ASSOC);
     }
 
-    public const SOURCE_ROWS=" FROM ops_cash_book_entries k CROSS JOIN delivery_cashbook_start b
-        WHERE b.id=1 AND k.transaction_date>='2026-12-01' AND k.transaction_date<=DATE_ADD(b.activated_at,INTERVAL 2 HOUR)
-        AND k.archived_at IS NULL AND COALESCE(k.status,'active')='active' AND k.cash_in>0
-        AND COALESCE(k.transaction_type,'')<>'opening_balance' AND COALESCE(k.source,'')<>'opening_balance'
-        AND NOT EXISTS(SELECT 1 FROM delivery_cashbook_bookkeeping_fees f WHERE f.bookkeeping_id=k.id AND f.source_reviewed=1)
-        AND LOWER(CONCAT_WS(' ',k.description,k.notes)) REGEXP 'deliver|driver|tedlaser'";
+    // Pre-cutover cash left the shop till in batches. Keep one movement per original entry.
+    public const PAYOUT_ROWS=" FROM ops_cash_book_entries k
+        WHERE k.transaction_date>='".self::FIRST_DAY."' AND k.transaction_date<'".self::CONFIRM_FROM."'
+          AND k.archived_at IS NULL AND COALESCE(k.status,'active')='active' AND k.cash_out>0
+          AND LOWER(k.description) REGEXP '(^|[^a-z])(deliveries[[:space:]]+for|moses[[:space:]]+deliver(y|ies))([^a-z]|$)'
+          AND LOWER(k.description) NOT REGEXP 'petrol|fuel|repair|maintenance|deposit|refund'";
 
-    public function historicalSources():array
-    {
-        return $this->rows("SELECT k.id,k.description,k.notes,k.created_by_name,k.transaction_date,ROUND(k.cash_in*100) source_cents,
-            ROUND(k.cash_in*100)-COALESCE((SELECT SUM(f.amount_cents) FROM delivery_cashbook_bookkeeping_fees f WHERE f.bookkeeping_id=k.id),0) available"
-            .self::SOURCE_ROWS." HAVING available>0 ORDER BY k.transaction_date,k.id");
-    }
+    // An already-open copy of the previous page may still ask for its retired cash-in queue.
+    public function historicalSources():array {return [];}
 
     public const RECEIPTS="SELECT delivery_id,amount_cents FROM delivery_cashbook_receipts
         UNION ALL SELECT delivery_id,amount_cents FROM delivery_cashbook_bookkeeping_fees WHERE delivery_id IS NOT NULL";
@@ -66,6 +71,8 @@ final class Cashbook
         FROM delivery_cashbook_receipts c
         UNION ALL SELECT f.received_at,f.confirmed_at,3,f.id,f.order_reference,f.amount_cents,f.confirmed_by,
             CONCAT('Delivery fee from Bookkeeping #',f.bookkeeping_id) FROM delivery_cashbook_bookkeeping_fees f WHERE f.amount_cents>0
+        UNION ALL SELECT DATE_SUB(k.transaction_date,INTERVAL 2 HOUR),DATE_SUB(k.transaction_date,INTERVAL 2 HOUR),
+            4,k.id,CONCAT('Bookkeeping #',k.id),CAST(ROUND(k.cash_out*100) AS SIGNED),k.recorded_by,'Delivery payout from shop till'".self::PAYOUT_ROWS."
         UNION ALL SELECT b.started_at,b.opened_at,0,b.id,'Opening float',b.opening_cents,b.opened_by,'Opening cash counted'
             FROM delivery_cashbook_start b WHERE b.opened_at IS NOT NULL
         UNION ALL SELECT IF(l.reversal_of IS NULL,x.paid_at,x.reversed_at),IF(l.reversal_of IS NULL,COALESCE(d.recorded_at,x.paid_at),x.reversed_at),2,l.id,x.category,-l.amount_cents,l.employee_id,
@@ -90,7 +97,7 @@ final class Cashbook
         $this->db->beginTransaction();
         try {
             $book=$this->rows('SELECT * FROM delivery_cashbook_start WHERE id=1')[0];
-            $fees=$this->rows('SELECT j.id,'.self::REFERENCE.' reference,COALESCE(p.name,\'Hambelela\') source,j.status,j.fee_payer,j.scheduled_date,'
+            $fees=$this->rows('SELECT j.id,j.customer_name,'.self::REFERENCE.' reference,COALESCE(p.name,\'Hambelela\') source,j.status,j.fee_payer,j.scheduled_date,'
                 .self::FEE." fee,COALESCE(r.received,0) received".self::JOBS." ORDER BY j.scheduled_date,j.id LIMIT 51 OFFSET $p");
             $balance=$this->rows("SELECT COALESCE(SUM(IF(kind<>0 AND stamp<?,amount,0)),0) opening,
                 COALESCE(SUM(IF(kind<>0 AND stamp>=? AND stamp<? AND amount>0,amount,0)),0) cash_in,

@@ -17,14 +17,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BASE='cbdc77932aabd96cd8adf94c3f7902697cbfb182'
-FILES=(
-    'shared/delivery/Cashbook.php','shared/delivery/CashbookHistory.php',
-    'assets/css/delivery-cashbook.css','assets/css/delivery-cashbook-reminder.css','assets/js/delivery-cashbook.js','assets/js/delivery-cashbook-reminder.js',
-    'shared/delivery/DeliveryPolicy.php','shared/delivery/PartnerAccess.php','shared/delivery/PartnerShell.php',
-    'shared/delivery/PortalShell.php','shared/delivery/AccountingService.php',
-    'apps/delivery/cashbook.php','apps/delivery/partner/cashbook.php','shared/delivery/WorkspaceApps.php',
-    'apps/delivery/partner/workspace.php','apps/operations/bookkeeping.php','shared/footer.php')
+BASE='cf93c05ed2aa6416c1c3f4bf035d35c7021838b5'
+FILES=('shared/delivery/Cashbook.php','shared/delivery/AccountingService.php','assets/css/delivery-cashbook.css',
+       'assets/js/delivery-cashbook-reminder.js','apps/delivery/cashbook.php')
 MODE=sys.argv[1]
 if MODE not in ('preflight','deploy') or subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()!=os.environ['GITHUB_SHA']:
     sys.exit('Use the checked-out release commit.')
@@ -115,7 +110,6 @@ try:
     if conflicts:raise RuntimeError('Unresolved live changes: '+', '.join(conflicts))
     db_check('preflight')
     if MODE=='deploy':
-        db_check('schema')
         for path in FILES:
             if path=='apps/delivery/cashbook.php':db_check('deploy')
             if before[path]!=after[path]:
