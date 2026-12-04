@@ -125,6 +125,45 @@ final class Mailbox {
         if(isset($body['dismiss'])){$this->store()->dismiss($id,(int)$body['dismiss']);return ['ok'=>true];}
         return $this->store()->ownerThread($id,$body);
     }
+    /** A wake-up hint for the participant's normal authenticated inbox reads. */
+    public function waitForActivity(int $actor, bool $ownerRole, string $since):array {
+        $privateScope = $actor === $this->owner ? 'owner_id=?' : 'owner_id=? AND employee_id=?';
+        $params = $actor === $this->owner ? [$this->owner] : [$this->owner, $actor];
+        $chatScope = $ownerRole ? 'owner_id' : 'employee_id';
+        $params[] = $actor;
+        $query = $this->db->prepare("SELECT
+            (SELECT id FROM portal_ack_assistance WHERE $privateScope ORDER BY id DESC LIMIT 1),
+            (SELECT MAX(last_id) FROM portal_ack_response_chats WHERE $chatScope=?)");
+        $revision = static function() use ($query, $params):string {
+            $query->execute($params);
+            return hash('sha256', implode('/', $query->fetch(\PDO::FETCH_NUM)));
+        };
+
+        $current = $revision();
+        if ($current !== $since) return ['revision'=>$current];
+
+        // Bound waiting PHP workers across the installation. Other tabs get a short
+        // response and retry. The single-worker PHP development server always returns.
+        if (PHP_SAPI === 'cli-server' && (int)getenv('PHP_CLI_SERVER_WORKERS') < 2) return ['revision'=>$current];
+        $acquire = $this->db->prepare('SELECT GET_LOCK(?,0)');
+        $prefix = 'ack-live-' . substr(hash('sha256', (string)$this->db->query('SELECT DATABASE()')->fetchColumn()), 0, 16);
+        foreach ([1,2] as $slot) {
+            $name = $prefix . '-' . $slot;
+            $acquire->execute([$name]);
+            if ((int)$acquire->fetchColumn() !== 1) continue;
+            try {
+                $until = microtime(true) + 10;
+                do {
+                    usleep(250000);
+                    $current = $revision();
+                } while ($current === $since && microtime(true) < $until && !connection_aborted());
+                return ['revision'=>$current];
+            } finally {
+                $this->db->prepare('SELECT RELEASE_LOCK(?)')->execute([$name]);
+            }
+        }
+        return ['revision'=>$current];
+    }
     public function inbox(int $actor,int $selected=0):array {
         $this->access($actor);$owner=$actor===$this->owner;
         if(!$owner && $selected && $selected!==$actor)throw new \DomainException('This conversation is private.');

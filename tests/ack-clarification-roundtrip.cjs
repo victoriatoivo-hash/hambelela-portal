@@ -1,8 +1,18 @@
 // Two independent browser sessions, production popup code and production Service against isolated MariaDB.
 const {chromium}=require('playwright'), assert=require('node:assert/strict');
-const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
+const fs=require('node:fs'),path=require('node:path'),{execFile,execFileSync}=require('node:child_process');
 const phpDir=process.env.ACK_TEST_PHP_DIR,php=phpDir?path.join(phpDir,'php.exe'):'php',options=phpDir?['-n','-d','extension_dir='+path.join(phpDir,'ext'),'-d','extension=pdo_mysql']:[];
 const service=(actor,action,data={})=>JSON.parse(execFileSync(php,[...options,path.join(__dirname,'fixtures/clarification-service-cli.php'),String(actor),action],{input:JSON.stringify(data),encoding:'utf8'}));
+// A waiting recipient must not block the sender's browser route.
+function requestService(actor,action,data){
+ return new Promise((resolve,reject)=>{
+  const child=execFile(php,[...options,path.join(__dirname,'fixtures/clarification-service-cli.php'),String(actor),action],{encoding:'utf8'},(error,stdout)=>{
+   if(error)return reject(error);
+   try{resolve(JSON.parse(stdout));}catch(e){reject(e);}
+  });
+  child.stdin.end(JSON.stringify(data));
+ });
+}
 const script=fs.readFileSync(path.join(process.env.NOTICE_ASSETS||path.join(__dirname,'../assets'),'js/acknowledgments-popup.js'),'utf8');
 assert.equal(fs.readFileSync(path.join(__dirname,'../assets/js/ack-anonymous-thread.js'),'utf8').trimEnd().replace(/\r\n/g,'\n'),fs.readFileSync(path.join(__dirname,'../standalone/ack-anonymous/thread.js'),'utf8').trimEnd().replace(/\r\n/g,'\n'),'The independently published anonymous clients must match');
 (async()=>{
@@ -17,7 +27,7 @@ assert.equal(fs.readFileSync(path.join(__dirname,'../assets/js/ack-anonymous-thr
     if(['/acknowledgments.css','/ack-communication.css'].includes(u.pathname))return route.fulfill({contentType:'text/css',body:fs.readFileSync(path.join(__dirname,'../assets/css',u.pathname.slice(1)))});
     if(u.pathname==='/popup.js')return route.fulfill({contentType:'text/javascript; charset=utf-8',body:script});
     if(!u.pathname.endsWith('/api.php'))return route.fulfill({status:404,body:''});
-    const result=service(actor,u.searchParams.get('action'),{...Object.fromEntries(u.searchParams),...(route.request().postDataJSON()||{})});
+    const result=await requestService(actor,u.searchParams.get('action'),{...Object.fromEntries(u.searchParams),...(route.request().postDataJSON()||{})});
     return route.fulfill({status:result.error?403:200,json:result});
    });
    await page.goto('https://notice.test/');return page;
@@ -87,10 +97,12 @@ assert.equal(fs.readFileSync(path.join(__dirname,'../assets/js/ack-anonymous-thr
   await form(admin).getByRole('heading',{name:'Closed – Acknowledged'}).waitFor();
   assert.equal(await form(admin).locator('textarea:visible').count(),0);
   await form(admin).getByRole('button',{name:'Close',exact:true}).click();
+  // Send just after the idle check. Only the live listener can beat the old four-second timer.
+  await admin.waitForResponse(r=>new URL(r.url()).searchParams.get('action')==='clarification_poll');
   service(72,'assistance_start',{message:'Need a delivery tray',request_key:require('crypto').randomUUID()});
-  await form(admin).getByText('Need a delivery tray',{exact:true}).waitFor();await checkRow(admin);
+  await form(admin).getByText('Need a delivery tray',{exact:true}).waitFor({timeout:2500});await checkRow(admin);
   await form(admin).locator('textarea').fill('Use the green tray.');await form(admin).getByRole('button',{name:'Send Reply'}).click();
-  await form(phone).getByText('Use the green tray.',{exact:true}).waitFor();await checkRow(phone);
+  await form(phone).getByText('Use the green tray.',{exact:true}).waitFor({timeout:2500});await checkRow(phone);
   await form(phone).getByRole('button',{name:'Acknowledge',exact:true}).click();
   await form(admin).getByRole('heading',{name:'Closed – Acknowledged'}).waitFor();
   assert.equal(await form(admin).locator('textarea:visible').count(),0);

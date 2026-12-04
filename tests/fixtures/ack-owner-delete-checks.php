@@ -15,7 +15,11 @@ foreach(['chat','assistance'] as $kind){
     denied(fn()=>$action(1,['op'=>'delete_for_me','expected'=>0]),"$kind: stale delete rejected");
     check($action(1,$hide)['removed']&&$action(1,$hide)['removed']&&!$present(),"$kind: removed only from owner inbox; retry safe");
     check($action(2)['messages']===$e['messages'],"$kind: employee history intact");
+    $activity=fn($actor)=>$box->waitForActivity($actor,$actor===1,'')['revision'];
+    $beforeOwner=$activity(1);$beforeEmployee=$activity(2);$beforeOther=$activity(3);
     $action(2,['op'=>'reply','message'=>'New reply','request_key'=>S::uuid()]);
+    check($activity(1)!==$beforeOwner && $activity(2)!==$beforeEmployee && $activity(3)===$beforeOther,
+        "$kind: a committed reply wakes both participants and keeps unrelated activity private");
     check($present()&&count($action(1)['messages'])===2,"$kind: new reply restores original conversation");
 }
 putenv('ACK_CONTACT_OWNER_ID');

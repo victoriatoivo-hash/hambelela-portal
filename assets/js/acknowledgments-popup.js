@@ -71,10 +71,11 @@ function privateDialog(p,csrf,editing=false,release=()=>{}){
 }
 loadQueue();
 // Clarification delivery uses a read-only poll, not the notification/evidence delivery job.
-let threadRunning=false,threadTimer,threadDialog=null,threadErrors=0;
+let threadRunning=false,threadTimer,threadDialog=null,threadErrors=0,threadAgain=false;
 function scheduleThread(ms=4000){clearTimeout(threadTimer);if(!document.hidden)threadTimer=setTimeout(pollThread,ms);}
 async function pollThread(){
- if(threadRunning||document.hidden)return;
+ if(document.hidden)return;
+ if(threadRunning){threadAgain=true;return;}
  threadRunning=true;
  try{
   if(threadDialog?.busy||(!threadDialog&&(berryPriority||document.querySelector('dialog[open]'))))return;
@@ -90,7 +91,7 @@ async function pollThread(){
   if(Number(messages.at(-1)?.id)!==Number(t.event_id)||r.withdrawn||r.status!==(t.event_type==='clarify'?'clarification':'pending')||document.hidden||document.querySelector('dialog[open]'))return;
   if(window.PortalNoticeGate&&!window.PortalNoticeGate.acquire('ack-thread'))return;
   try{showThread(t,r,messages,d.csrf);}catch(e){window.PortalNoticeGate?.release('ack-thread');throw e;}
- }catch{threadErrors++;}finally{threadRunning=false;scheduleThread(Math.min(60000,4000*2**Math.min(4,threadErrors)));}
+ }catch{threadErrors++;}finally{threadRunning=false;scheduleThread(threadAgain?0:Math.min(60000,4000*2**Math.min(4,threadErrors)));threadAgain=false;}
 }
 function showThread(t,r,messages,csrf){
  const admin=t.event_type==='clarify',dialog=document.createElement('dialog');
@@ -165,7 +166,7 @@ function responseChat(id,csrf,preview=null,assistance=false){
  d.innerHTML='<p class="hb-ack-eyebrow">Chat – Response Required</p><h2>Conversation</h2><p data-closed-meta hidden></p><div class="ack-report-history" aria-label="Conversation history"></div><form hidden><label>Your reply<textarea required maxlength="6000" rows="3"></textarea></label></form><p role="alert"></p><footer></footer>';
  if(assistance)d.querySelector('.hb-ack-eyebrow').textContent='Assistance Request';
  const find=s=>d.querySelector(s),hist=find('.ack-report-history'),f=find('form'),input=find('textarea'),err=find('[role=alert]'),footer=find('footer');
- let last=Number(preview?.last_id||0),closed=false,loaded=false,busy=false,polling=false,version=0,key='',draft=null;
+ let last=Number(preview?.last_id||0),closed=false,loaded=false,busy=false,polling=false,refreshPending=false,version=0,key='',draft=null;
  const button=(name,fn)=>{const b=document.createElement('button');b.type='button';b.className='ack-action secondary';b.textContent=name;b.onclick=fn;footer.append(b);return b;};
  const leave=()=>{if(busy||input.value.trim()&&!window.confirm('Discard your unsent reply?'))return;if(last&&!closed)act('later');else d.close();};
  async function act(op){
@@ -188,11 +189,35 @@ function responseChat(id,csrf,preview=null,assistance=false){
    if(r.can_remove===true)button('Delete chat',()=>{if(window.confirm('Remove this chat from your inbox only? The employee keeps the conversation. A new reply will bring it back.'+(input.value.trim()?' Your unsent draft will be discarded.':'')))act('delete_for_me');});
    if(wasAtBottom)hist.scrollTop=hist.scrollHeight;
   }catch(e){if(ticket===version){err.textContent=e.message;if(!loaded){footer.replaceChildren();button('Retry',()=>act('open'));button('Close',()=>d.close());}}}
-  finally{if(write){busy=false;input.readOnly=false;footer.querySelectorAll('button').forEach(b=>b.disabled=false);}else polling=false;}
+  finally{
+   if(write){busy=false;input.readOnly=false;footer.querySelectorAll('button').forEach(b=>b.disabled=false);}else polling=false;
+   if(refreshPending&&!busy&&!polling&&loaded){refreshPending=false;refresh();}
+  }
  }
  f.onsubmit=e=>{e.preventDefault();act('reply');};d.oncancel=e=>{e.preventDefault();leave();};
- const timer=setInterval(()=>{if(loaded&&!closed&&!document.hidden)act('poll');},4000);
- d.onclose=()=>{clearInterval(timer);d.remove();gate?.release('response-chat');window.dispatchEvent(new Event('ack:register-changed'));scheduleThread(0);};
+ const refresh=()=>{
+  if(!d.open||closed||document.hidden)return;
+  if(busy||polling){refreshPending=true;return;}
+  if(loaded)act('poll');
+  else if(preview)refreshPreview();
+ };
+ async function refreshPreview(){
+  polling=true;
+  const ticket=version;
+  try{
+   const result=await request('chat_list');
+   if(ticket!==version||!d.open||loaded)return;
+   const latest=result.chats.find(chat=>Number(chat.id)===id);
+   if(latest&&Number(latest.last_id)!==last){
+    last=Number(latest.last_id);hist.textContent=latest.latest_message;
+    if(latest.completed_at){closed=true;find('h2').textContent=latest.status;}
+   }
+  }catch{/* The next refresh retries. */}
+  finally{polling=false;if(refreshPending&&!busy){refreshPending=false;refresh();}}
+ }
+ const timer=setInterval(refresh,4000);
+ window.addEventListener('ack:messages-changed',refresh);
+ d.onclose=()=>{window.removeEventListener('ack:messages-changed',refresh);clearInterval(timer);d.remove();gate?.release('response-chat');window.dispatchEvent(new Event('ack:register-changed'));scheduleThread(0);};
  document.body.append(d);d.showModal();if(preview){find('h2').textContent=preview.employee_name+' replied';hist.textContent=preview.latest_message;button('Open conversation',()=>act('open'));button('Respond Later',leave);}else act('open');
 }
 window.AckResponseChat={open:responseChat};
@@ -315,7 +340,41 @@ async function check(){
 }
 window.addEventListener('ack:attention-changed',()=>{if(running)refreshAgain=true;else check();});
 window.addEventListener('portal:notice-closed',check);
-// Keep the existing queue, but promptly discover released RSVP notices when an employee is active.
+// The server returns as soon as a committed message changes this participant's revision.
+let revision=null,activityTimer,activityController,activityDelay=650;
+async function checkMessageActivity(){
+ clearTimeout(activityTimer);
+ if(document.hidden){activityController?.abort();return;}
+ if(activityController)return;
+ activityController=new AbortController();
+ try{
+  const response=await fetch(base+'/apps/acknowledgments/api.php?action=message_activity&since='+encodeURIComponent(revision||''),{cache:'no-store',signal:activityController.signal});
+  if(!response.ok)throw Error();
+  const result=await response.json();
+  if(typeof result.revision!=='string')throw Error();
+  activityDelay=650;
+  if(!document.hidden&&revision!==result.revision){
+   activityDelay=0;
+   const hadRevision=revision!==null;
+   revision=result.revision;
+   window.dispatchEvent(new Event('ack:messages-changed'));
+   if(hadRevision)window.dispatchEvent(new Event('ack:attention-changed'));
+   if(!document.querySelector('dialog[open]'))scheduleThread(0);
+   window.dispatchEvent(new Event('ack:register-changed'));
+   loadQueue();
+  }
+ }catch(e){if(e.name!=='AbortError')activityDelay=Math.min(30000,Math.max(650,activityDelay)*2);}
+ finally{
+  activityController=null;
+  if(!document.hidden)activityTimer=setTimeout(checkMessageActivity,activityDelay);
+ }
+}
+document.addEventListener('visibilitychange',checkMessageActivity);
+window.addEventListener('online',checkMessageActivity);
+window.addEventListener('pagehide',()=>{clearTimeout(activityTimer);activityController?.abort();});
+window.addEventListener('pageshow',checkMessageActivity);
+checkMessageActivity();
+
 check();setInterval(check,15000);document.addEventListener('visibilitychange',check);
 window.addEventListener('focus',check);window.addEventListener('pageshow',check);
 document.addEventListener('close',()=>{if(running)refreshAgain=true;else setTimeout(check,0);},true);

@@ -9,6 +9,15 @@ try{
     $employee=(int)(current_user()['id']??0);$service=new \Hambelela\Acknowledgments\Service(db());$service->actor($employee);
     if(!acknowledgments_ready())throw new DomainException('Acknowledgments is not activated yet.');
     $_SESSION['ack_csrf']=$_SESSION['ack_csrf']??bin2hex(random_bytes(32));$action=(string)($_GET['action']??'list');
+    // Once authenticated, the inbox, delivery jobs and conversation writes only read session data.
+    session_write_close();
+    if($action==='message_activity' && $_SERVER['REQUEST_METHOD']==='GET'){
+        $ownerRole=(current_user()['role_key']??'')==='owner_admin';
+        require_once BASE_PATH.'/shared/acknowledgments/Mailbox.php';
+        $box=\Hambelela\Acknowledgments\Mailbox::forPortal(db());
+        echo json_encode($box->waitForActivity($employee,$ownerRole,(string)($_GET['since']??'')),JSON_THROW_ON_ERROR);
+        exit;
+    }
     if(in_array($action,['register','chat_list','chat_start','chat_thread','clarification_poll'],true)){
         require_once BASE_PATH.'/shared/acknowledgments/ResponseChats.php';$chats=new \Hambelela\Acknowledgments\ResponseChats(db());
     }
