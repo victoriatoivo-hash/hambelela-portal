@@ -1,0 +1,7 @@
+@font-face {font-family:Jost; src:url('../fonts/jost-variable.woff2') format('woff2'); font-weight:100 900; font-display:swap;}
+dialog.delivery-cashbook-reminder {box-sizing:border-box; width:min(400px,calc(100vw - 32px)); margin:auto; padding:24px; border:1px solid #c5d7e5; border-radius:14px; background:white; color:#1c2118; box-shadow:0 10px 30px rgba(28,33,24,.12); font:400 14px Jost,sans-serif;}
+.delivery-cashbook-reminder::backdrop {background:rgba(16,42,67,.28);}
+.delivery-cashbook-reminder h2 {margin:0 0 8px; font:500 22px Jost,sans-serif;}
+.delivery-cashbook-reminder p {margin:0 0 18px; color:#62675e; font:400 14px/1.5 Jost,sans-serif;}
+dialog.delivery-cashbook-reminder .button {display:inline-flex; align-items:center; min-height:38px; padding:0 12px; border:1px solid #c5d7e5; border-radius:9px; background:white; color:#22557e; font:500 12px Jost,sans-serif; cursor:pointer; text-decoration:none;}
+dialog.delivery-cashbook-reminder .button.primary {background:#28639b; border-color:#28639b; color:white;}

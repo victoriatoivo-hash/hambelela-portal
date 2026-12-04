@@ -26,7 +26,15 @@
             if (!pending || occupied()) return;
             const gate = window.PortalNoticeGate;
             if (gate && !gate.acquire('delivery-cashbook')) return;
+            if (!document.getElementById('delivery-cashbook-reminder-theme')) {
+                const theme = document.createElement('link');
+                theme.id = 'delivery-cashbook-reminder-theme';
+                theme.rel = 'stylesheet';
+                theme.href = new URL('../css/delivery-cashbook-reminder.css', script.src).href;
+                document.head.append(theme);
+            }
             const dialog = document.createElement('dialog');
+            dialog.className = 'delivery-cashbook-reminder';
             try {
                 const heading = document.createElement('h2'), note = document.createElement('p');
                 const open = document.createElement('a'), later = document.createElement('button');
