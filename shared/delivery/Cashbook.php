@@ -7,10 +7,18 @@ final class Cashbook
 {
     public const FEE = "CASE WHEN j.source='partner' THEN j.fee_cents ELSE j.fee_order_component_cents END";
     public const REFERENCE = "COALESCE(NULLIF(o.order_number,''),NULLIF(j.partner_reference,''),j.public_reference)";
-    public const ELIGIBLE = "j.status NOT IN ('cancelled','failed')";
-    // Legacy receipts reduce the outstanding fee, but never post a second inflow to this book.
-    public const PRIOR = "LEAST(".self::FEE.",GREATEST(0,COALESCE((SELECT SUM(l.amount_cents)
-        FROM delivery_ledger l WHERE l.delivery_id=j.id AND l.account='fee_received' AND l.id<=b.last_prior_ledger_id),0)))";
+    public const ELIGIBLE = "j.status NOT IN ('cancelled','failed') AND (j.scheduled_date>='2026-12-01' OR j.delivered_at>='2026-11-30 22:00:00')";
+    public const FIRST_DAY = '2026-12-01';
+    public static function effectiveTime(string $value):?string
+    {
+        if($value==='')return null;
+        $zone=new \DateTimeZone('Africa/Windhoek');
+        $date=\DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$value,$zone);
+        if(!$date || $date->format('Y-m-d\TH:i')!==$value || $date->format('Y-m-d')<self::FIRST_DAY || $date>new \DateTimeImmutable('now',$zone)){
+            throw new \DomainException('Choose a time from 1 December 2026 through now (Namibia time).');
+        }
+        return $date->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    }
 
     private \PDO $db;
     public function __construct(\PDO $db){$this->db=$db;}
@@ -26,7 +34,7 @@ final class Cashbook
         LEFT JOIN ops_orders o ON o.id=j.order_id
         LEFT JOIN delivery_partners p ON p.id=j.partner_id
         LEFT JOIN (SELECT delivery_id,SUM(amount_cents) received FROM delivery_cashbook_receipts GROUP BY delivery_id) r ON r.delivery_id=j.id
-        WHERE b.id=1 AND ".self::ELIGIBLE." AND ".self::FEE.">COALESCE(r.received,0)+".self::PRIOR;
+        WHERE b.id=1 AND ".self::ELIGIBLE." AND ".self::FEE.">COALESCE(r.received,0)";
 
     public function pendingCount():int
     {
@@ -36,14 +44,15 @@ final class Cashbook
 
     // A delivery-accounting expense and its reversal already have immutable ledger entries.
     // The opening float covers expenses incurred before this book started.
-    private const MOVEMENTS="SELECT c.recorded_at stamp,1 kind,c.id,c.order_reference reference,
+    private const MOVEMENTS="SELECT c.received_at stamp,c.recorded_at logged_at,1 kind,c.id,c.order_reference reference,
             c.amount_cents amount,c.employee_id,c.note description
         FROM delivery_cashbook_receipts c
-        UNION ALL SELECT b.opened_at,0,b.id,'Opening float',b.opening_cents,b.opened_by,'Opening cash counted'
+        UNION ALL SELECT b.started_at,b.opened_at,0,b.id,'Opening float',b.opening_cents,b.opened_by,'Opening cash counted'
             FROM delivery_cashbook_start b WHERE b.opened_at IS NOT NULL
-        UNION ALL SELECT IF(l.reversal_of IS NULL,x.paid_at,x.reversed_at),2,l.id,x.category,-l.amount_cents,l.employee_id,
+        UNION ALL SELECT IF(l.reversal_of IS NULL,x.paid_at,x.reversed_at),IF(l.reversal_of IS NULL,COALESCE(d.recorded_at,x.paid_at),x.reversed_at),2,l.id,x.category,-l.amount_cents,l.employee_id,
             CASE WHEN l.reversal_of IS NULL THEN x.description ELSE CONCAT('Reversal: ',COALESCE(l.reason,x.description)) END
             FROM delivery_ledger l JOIN delivery_expenses x ON x.id=l.expense_id
+            LEFT JOIN delivery_cashbook_expense_log d ON d.expense_id=x.id
             JOIN delivery_cashbook_start b ON b.id=1 AND x.paid_at>=b.started_at
             WHERE l.account='expense_paid'";
 
@@ -63,7 +72,7 @@ final class Cashbook
         try {
             $book=$this->rows('SELECT * FROM delivery_cashbook_start WHERE id=1')[0];
             $fees=$this->rows('SELECT j.id,'.self::REFERENCE.' reference,COALESCE(p.name,\'Hambelela\') source,j.status,j.fee_payer,j.scheduled_date,'
-                .self::FEE." fee,".self::PRIOR." prior_received,COALESCE(r.received,0) received".self::JOBS." ORDER BY j.scheduled_date,j.id LIMIT 51 OFFSET $p");
+                .self::FEE." fee,COALESCE(r.received,0) received".self::JOBS." ORDER BY j.scheduled_date,j.id LIMIT 51 OFFSET $p");
             $balance=$this->rows("SELECT COALESCE(SUM(IF(kind<>0 AND stamp<?,amount,0)),0) opening,
                 COALESCE(SUM(IF(kind<>0 AND stamp>=? AND stamp<? AND amount>0,amount,0)),0) cash_in,
                 COALESCE(SUM(IF(stamp>=? AND stamp<? AND amount<0,-amount,0)),0) cash_out

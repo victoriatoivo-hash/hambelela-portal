@@ -7,6 +7,7 @@ use Hambelela\Delivery\PartnerAccess;
 
 require __DIR__.'/../shared/delivery/AccountingService.php';
 require __DIR__.'/../shared/delivery/PartnerAccess.php';
+require __DIR__.'/../shared/delivery/CashbookHistory.php';
 $dsn=getenv('TEDLASER_TEST_DSN')?:'mysql:host=127.0.0.1;port=3318';
 if(!preg_match('/^mysql:host=127\.0\.0\.1;port=\d+$/D',$dsn))throw new RuntimeException('Loopback test database required.');
 $db=new PDO($dsn,'root',getenv('TEDLASER_TEST_PASSWORD')?:'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
@@ -54,7 +55,7 @@ try{
     $db->exec("UPDATE delivery_jobs SET status='completed',delivered_at=UTC_TIMESTAMP(),completed_at=UTC_TIMESTAMP() WHERE id IN (1,2)");
     $s=$report();
     ok((int)$s['balance']['opening']===10000 && (int)$s['balance']['cash_in']===8200 && (int)$s['balance']['cash_out']===1200 && $s['delivered']===2 && !$s['fees'],'cash sheet and delivered count reconcile without product COD');
-    ok((int)$s['balance']['opening']+$s['history'][0]['period_balance']===17000 && count($s['history'])===5,'time-ordered statement includes opening, receipts and petrol exactly once');
+    ok((int)$s['balance']['opening']+$s['history'][0]['period_balance']===17000 && count($s['history'])===($day===Cashbook::FIRST_DAY?5:4),'time-ordered statement includes opening, receipts and petrol exactly once');
     ok((bool)array_filter($s['history'],static function($m){return $m['reference']==='INV-17'&&$m['full_name']==='Front'&&!empty($m['stamp']);}),'partner payment preserves order, recipient and timestamp');
     $expenseStamp=$db->query("SELECT paid_at FROM delivery_expenses WHERE id=".(int)$expense['id'])->fetchColumn();
     ok($s['history'][0]['stamp']===$expenseStamp,'expense time uses the same UTC clock as receipts even on a local-time database');
@@ -63,10 +64,17 @@ try{
     $tomorrow=(new DateTimeImmutable($day))->modify('+1 day')->format('Y-m-d');
     ok((int)$r->sheet($tomorrow,$tomorrow,1,1)['balance']['opening']===18200,'closing balance carries forward');
     $db->exec("UPDATE delivery_jobs SET fee_order_component_cents=5000 WHERE id=3");
-    $legacy=$report()['fees'][0];
-    ok((int)$legacy['prior_received']===2000 && ((int)$report()['balance']['opening']+$report()['history'][0]['period_balance'])===18200,'pre-opening receipts reduce what is due without duplicating cash in');
-    $w->receiveFee($front,uuid(),['delivery_id'=>3,'remaining'=>3000,'amount'=>'30']);
-    ok(!$report()['fees'] && ((int)$report()['balance']['opening']+$report()['history'][0]['period_balance'])===21200,'only the uncollected historical balance posts');
+    $db->exec("INSERT INTO delivery_receipts(delivery_id,collection_uuid,payment_method,order_goods_cents,delivery_fee_cents,collected_by_employee_id) VALUES(3,UUID(),'cash',9000,2000,3);
+        INSERT INTO delivery_events(delivery_id,event_type,employee_id,metadata_json,created_at) VALUES
+          (3,'cash_handover',2,JSON_OBJECT('receipt_id',1,'expected_cents',11000,'counted_cents',11000),'2026-11-30 22:01:00'),
+          (3,'cash_handover',2,JSON_OBJECT('receipt_id',1,'expected_cents',11000,'counted_cents',11000),'2026-11-30 22:02:00')");
+    ok(\Hambelela\Delivery\CashbookHistory::load($db)===1 && \Hambelela\Delivery\CashbookHistory::load($db)===0,'confirmed handover imports its fee only, once, with the historical receiver');
+    $w->receiveFee($front,uuid(),['delivery_id'=>3,'remaining'=>3000,'amount'=>'30','effective_time'=>'2026-12-01T11:20']);
+    $w->expense($front,uuid(),['date'=>'2026-12-01','effective_time'=>'2026-12-01T12:00','category'=>'Fuel','description'=>'Historical petrol','amount'=>'5','paid'=>true],true);
+    $historical=$r->sheet('2026-12-01','2026-12-01',1,1)['history'];
+    ok((bool)array_filter($historical,static function($m){return $m['stamp']==='2026-12-01 09:20:00' && $m['logged_at']>$m['stamp'] && $m['amount']==3000;}),'backdated receipt preserves actual receipt time and posting time');
+    ok((bool)array_filter($historical,static function($m){return $m['stamp']==='2026-12-01 10:00:00' && $m['amount']==-500;}),'backdated petrol belongs to the correct statement date');
+    denied(function(){Cashbook::effectiveTime('2026-11-30T23:59');},'dates before 1 December are rejected');
     $access=new PartnerAccess($db);$access->install();
     $db->exec("
         INSERT INTO delivery_partner_access(user_id,role_key) VALUES(1,'partner_admin'),(2,'partner_admin')");
