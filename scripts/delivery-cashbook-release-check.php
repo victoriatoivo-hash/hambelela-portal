@@ -13,6 +13,20 @@ try{
     $db=db();
     $db->query('SELECT SUM(n) OVER(ORDER BY n) FROM (SELECT 1 n) t')->fetchColumn();
     $result=['ok'=>true];
+    if('__RELEASE_MODE__'==='preflight'){
+        // Return counts only. Keep cash values, notes and customer references inside the portal.
+        $checks=[
+            'confirmed_allocations'=>"SELECT COUNT(*) FROM delivery_cash_handovers WHERE state='confirmed' AND received_at>='2026-11-30 22:00:00'",
+            'driver_records'=>"SELECT COUNT(*) FROM delivery_driver_handovers WHERE created_at>='2026-11-30 22:00:00'",
+            'reconciled_cash_fees'=>"SELECT COUNT(*) FROM delivery_receipts WHERE status='reconciled' AND LOWER(payment_method)='cash' AND delivery_fee_cents>0 AND reconciled_at>='2026-11-30 22:00:00'",
+            'partner_fee_settlements'=>"SELECT COUNT(*) FROM delivery_ledger WHERE account='fee_received' AND event_key LIKE 'settlement:%' AND created_at>='2026-12-01'",
+            'bookkeeping_cash_candidates'=>"SELECT COUNT(*) FROM ops_cash_book_entries WHERE transaction_date>='2026-12-01' AND cash_in>0 AND LOWER(CONCAT_WS(' ',description,notes)) REGEXP 'deliver|driver|tedlaser'",
+        ];
+        foreach($checks as $key=>$sql){
+            try{$result[$key]=(int)$db->query($sql)->fetchColumn();}
+            catch(PDOException $error){if($error->getCode()!=='42S02')throw $error;$result[$key]=null;}
+        }
+    }
     if('__RELEASE_MODE__'==='deploy'){
         require BASE_PATH.'/shared/delivery/AccountingService.php';
         require BASE_PATH.'/shared/delivery/CashbookHistory.php';
