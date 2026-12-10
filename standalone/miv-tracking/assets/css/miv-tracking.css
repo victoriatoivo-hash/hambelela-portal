@@ -18,3 +18,15 @@ body{margin:0;background:#f4f6f7;font-family:Inter,Figtree,system-ui,sans-serif}
 
 /* Evidence sits beside each confirmed warehouse milestone, never an empty placeholder. */
 .mt-warehouse-gallery{display:flex;flex-direction:column;gap:8px;margin:10px 0 3px;max-width:460px}.mt-warehouse-image{display:flex;gap:12px;align-items:center;border:1px solid #dce5ec;border-radius:11px;padding:8px;background:#f7fafc;min-width:0}.mt-warehouse-thumb{display:block;flex:0 0 104px;max-width:38%}.mt-warehouse-thumb img{width:100%;height:76px;object-fit:cover;border-radius:7px;display:block;border:1px solid #dce5ec}.mt-warehouse-links{display:grid;gap:2px;flex:1;min-width:0}.mt-warehouse-links small{font-size:11px}.mt-warehouse-links a{font-size:13px;font-weight:700;display:inline-flex;align-items:center;min-height:32px;text-decoration:underline;text-underline-offset:2px}.mt-warehouse-pick img{width:74px;height:58px}.mt-warehouse-admin-row{border-top:1px solid var(--line);padding:12px 0}.mt-warehouse-admin-row form{margin-top:8px}@media(max-width:430px){.mt-warehouse-image{gap:8px;padding:7px}.mt-warehouse-thumb{flex-basis:83px}.mt-warehouse-thumb img{height:76px}.mt-warehouse-links a{min-height:44px;font-size:12px}}
+
+/* Shared wallet surfaces for shipment management and customer tracking. */
+body:has(.mt-page),body:has(#mivApp):not(.month-page){background:radial-gradient(ellipse at 4% 8%,#f6efc9,transparent 53%),radial-gradient(ellipse at 92% 0%,#cfe4f4,transparent 60%),#eeeee8;font-family:"MIV Manrope",sans-serif}
+.mt-page,.mt-page :is(input,button,select,textarea),#mivApp :is(input,button,select,textarea){font-family:"MIV Manrope",sans-serif}
+.mt-page .miv-hero,.mt-page .mt-customer-reference{background:#ffdf43;color:#272422;border:0;border-radius:22px}
+.mt-page .miv-hero :is(h1,p,span,small,strong),.mt-page .mt-customer-reference :is(h2,small){color:#332e24}
+.mt-page .miv-hero-rate{background:#ffffff59;color:#28251c}.mt-page .miv-card{border-radius:20px;background:#fffefa;border:1px solid #f2f0e9}.mt-page .miv-btn-primary{background:#302e3a;color:white;border:0;border-radius:24px}.mt-page .mt-customer-eta{background:#e7defb;border:0}.mt-page .mt-history-editor{background:#f8ecd7}
+@media(max-width:720px){.mt-page .mt-nav,body:not(.month-page) #mivApp .miv-tabs{position:fixed;top:auto;bottom:max(7px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);margin:0;z-index:20;display:flex;flex-wrap:nowrap;gap:3px;max-width:100%;width:min(640px,calc(100% - 16px));box-sizing:border-box;overflow-x:auto;background:#302e3a;color:white;padding:5px;border-radius:19px;scrollbar-width:thin;scrollbar-color:#ffdf43 #302e3a}
+.mt-nav>a,body:not(.month-page) #mivApp .miv-tabs>*{flex:1 0 auto;color:white;background:transparent;white-space:nowrap;padding:9px 8px;text-align:center;border-radius:15px;font-size:12px}
+body:not(.month-page) #mivApp .miv-tabs .is-active{background:#ffdf43;color:#292623}.mt-page{padding-bottom:100px}.workspace:has(#mivApp){padding-bottom:148px}}
+
+@media(max-width:720px){body:not(.month-page) .miv-app .miv-live{bottom:calc(66px + env(safe-area-inset-bottom,0px))}}

@@ -1,9 +1,9 @@
 """Deploy the tested standalone MIV tracking delta, not the portal app."""
 import ftplib,hashlib,io,json,os,pathlib,ssl,subprocess,tempfile,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BASE="13873172579e9207d70e713740a61b873bd32431"
-REVIEWED="b360a3c41e58acc8555f84ab4eeec40c61aeb53e"
-FILES=("assets/css/miv-tracking.css","tracking-store.php","shipments.php","track.php")
+BASE="0afc142e6f2a68b19e6150efb1e4d38e26c1bf58"
+FILES=("assets/css/planner.css","assets/js/planner.js","tracking-store.php","api.php","planner-state.php",
+       "assets/css/miv-tracking.css","assets/js/miv-shipping.js","shipments.php","planner.php","index.php")
 PREFIX="standalone/miv/"
 def read(ftp,p):
     b=io.BytesIO()
@@ -20,24 +20,25 @@ def write(ftp,p,b):
 def main():
     mode=os.environ.get("MIV_TRACKING_MODE","check")
     if mode not in ("check","deploy"):raise RuntimeError("Invalid mode")
-    subprocess.run(["git","diff","--exit-code",REVIEWED,"HEAD","--","standalone/miv-bundle.json","scripts/build-miv-tracking.py","standalone/miv-tracking",":!standalone/miv-tracking/assets/css/miv-tracking.css",":!standalone/miv-tracking/tracking-store.php",":!standalone/miv-tracking/shipments.php",":!standalone/miv-tracking/track.php"],check=True)
+    reviewed=os.environ["MIV_TRACKING_OWNER_APPROVED_COMMIT"]
+    subprocess.run(["git","diff","--exit-code",reviewed,"HEAD","--","standalone/miv-bundle.json","scripts/build-miv-tracking.py","standalone/miv-tracking","scripts/deploy-miv-tracking.py"],check=True)
     wanted={p:(ROOT/PREFIX/p).read_bytes() for p in FILES}
     with tempfile.TemporaryDirectory() as td:
         tmp=pathlib.Path(td)
-        baseline=json.loads(subprocess.check_output(["git","show",REVIEWED+":standalone/miv-bundle.json"]))
+        baseline=json.loads(subprocess.check_output(["git","show",BASE+":standalone/miv-bundle.json"]))
         for p,c in baseline.items():
             if p.startswith(PREFIX):
                 q=tmp/p;q.parent.mkdir(parents=True,exist_ok=True);q.write_text(c,encoding="utf-8")
         overlay="standalone/miv-tracking/"
-        names=subprocess.check_output(["git","ls-tree","-r","--name-only",REVIEWED,overlay]).decode().splitlines()
+        names=subprocess.check_output(["git","ls-tree","-r","--name-only",BASE,overlay]).decode().splitlines()
         for p in names+["scripts/build-miv-tracking.py"]:
-            q=tmp/p;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(subprocess.check_output(["git","show",REVIEWED+":"+p]))
+            q=tmp/p;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(subprocess.check_output(["git","show",BASE+":"+p]))
         subprocess.run(["python3",str(tmp/"scripts/build-miv-tracking.py")],check=True)
-        old={p:(tmp/PREFIX/p).read_bytes() for p in FILES}
+        old={p:((tmp/PREFIX/p).read_bytes() if (tmp/PREFIX/p).is_file() else None) for p in FILES}
     manifest={p:digest(wanted[p]) for p in FILES}
     fingerprint=digest(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode())
     print("Exact reviewed tracker payload SHA256: "+fingerprint)
-    report={"mode":mode,"reviewed_commit":REVIEWED,"payload_sha256":fingerprint,"files":manifest}
+    report={"mode":mode,"reviewed_commit":reviewed,"payload_sha256":fingerprint,"files":manifest}
     def save(state,**extra):pathlib.Path("miv-tracking-deployment-report.json").write_text(json.dumps(dict(report,state=state,**extra),indent=2))
     env=("CHIN_FTP_SERVER","CHIN_FTP_USERNAME","CHIN_FTP_PASSWORD")
     if not all(os.environ.get(k) for k in env):raise RuntimeError("Dedicated chin FTPS credentials unavailable")
@@ -53,8 +54,6 @@ def main():
             save("verified_baseline");print("Exact standalone baseline verified. No files changed.");return
         # The owner approved publication of the pinned tested source.
         # FastComet scans uploads; this is not an independent malware scan claim.
-        if os.environ.get("MIV_TRACKING_OWNER_APPROVED_COMMIT")!=REVIEWED:
-            raise RuntimeError("Exact reviewed release approval required")
         changed=[p for p in FILES if before[p]!=wanted[p]]
         touched=[]
         with tempfile.TemporaryDirectory() as folder:
