@@ -14,21 +14,25 @@ const {chromium} = require('playwright');
   fs.writeFileSync(path.join(app,'fixture.php'), `<?php
 require __DIR__.'/bootstrap.php';require __DIR__.'/schema.php';install_schema();
 $_SESSION['miv_user']=['id'=>1,'name'=>'Fixture'];
-echo csrf();`);
+echo json_encode(['token'=>csrf(),'session'=>session_id()]);`);
   const router = path.join(temp,'router.php');
   fs.writeFileSync(router,`<?php
 $_SERVER['HTTPS']='on';$path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
 if($path==='/tracking')$path='/track.php';if($path==='/')$path='/index.php';
 if(!str_ends_with($path,'.php'))return false;
 require __DIR__.'/public'.$path;`);
-  const php = spawn('php',['-S','127.0.0.1:18856','-t',app,router],{stdio:'ignore'});
+  const php = spawn('php',['-d','session.save_path='+temp,'-S','127.0.0.1:18856','-t',app,router],{stdio:'ignore'});
   let browser;
   try {
     browser = await chromium.launch(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{});
     const p = await browser.newPage({viewport:{width:390,height:844}});
     const errors=[];p.on('pageerror',e=>errors.push(e.message));
     const url='http://127.0.0.1:18856';
-    const csrf=await (await p.request.get(url+'/fixture.php')).text();
+    const fixture=await (await p.request.get(url+'/fixture.php')).json();
+    // The disposable PHP server uses HTTP loopback. Install its fixture session
+    // explicitly so browser versions agree on the secure-cookie localhost rule.
+    await p.context().addCookies([{name:'MIV_STANDALONE',value:fixture.session,url,httpOnly:true,secure:false}]);
+    const csrf=fixture.token;
     const bank=await p.request.post(url+'/api.php',{headers:{'X-MIV-CSRF':csrf},data:{action:'invoice_bank_save',bank:'Test Bank',account_name:'Sample',account_number:'000000001',branch_code:'12345'}});
     assert.equal(bank.status(),200,await bank.text());
     await p.goto(url+'/');
