@@ -13,6 +13,8 @@ jobs:
     if: github.ref == 'refs/heads/miv/customer-shipment-tracking'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      MIV_TRACKING_OWNER_APPROVED_COMMIT: '3b65df7110ae441578e607bf5190e6d18a3a81e4'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,9 +24,9 @@ jobs:
         with:
           php-version: '8.1'
           extensions: pdo_sqlite, gd
-      - name: Build warehouse photo confirmations and customer download links
+      - name: Build the approved CHIN shipping planner
         run: |
-          git diff --exit-code b360a3c41e58acc8555f84ab4eeec40c61aeb53e HEAD -- standalone/miv-bundle.json scripts/build-miv-tracking.py standalone/miv-tracking ':!standalone/miv-tracking/assets/css/miv-tracking.css' ':!standalone/miv-tracking/tracking-store.php' ':!standalone/miv-tracking/shipments.php' ':!standalone/miv-tracking/track.php'
+          git diff --exit-code "$MIV_TRACKING_OWNER_APPROVED_COMMIT" HEAD -- standalone/miv-bundle.json scripts/build-miv-tracking.py scripts/deploy-miv-tracking.py standalone/miv-tracking tests/miv-planner-mobile.cjs
           python3 - <<'PY'
           import json,pathlib
           for name,content in json.loads(pathlib.Path('standalone/miv-bundle.json').read_text()).items():
@@ -39,7 +41,9 @@ jobs:
           python3 -m py_compile scripts/deploy-miv-tracking.py
       - name: Verify existing app and complete tracker flow
         run: |
-          python3 tests/miv-standalone-test.py
+          mkdir -p "$RUNNER_TEMP/chin-checks"
+          ln -s "$GITHUB_WORKSPACE/standalone" "$RUNNER_TEMP/chin-checks/standalone"
+          (cd "$RUNNER_TEMP/chin-checks" && python3 "$GITHUB_WORKSPACE/tests/miv-standalone-test.py")
           python3 tests/miv-tracking-test.py
           npm install --prefix "$RUNNER_TEMP/miv-tests" jsdom@26.1.0
           NODE_PATH="$RUNNER_TEMP/miv-tests/node_modules" node tests/miv-interface-test.cjs
@@ -49,6 +53,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/miv-tests" playwright@1.62.1
           "$RUNNER_TEMP/miv-tests/node_modules/.bin/playwright" install chromium
           NODE_PATH="$RUNNER_TEMP/miv-tests/node_modules" node tests/miv-tracking-mobile.cjs
+          NODE_PATH="$RUNNER_TEMP/miv-tests/node_modules" node tests/miv-planner-mobile.cjs
       - name: Check production standalone baseline
         env:
           CHIN_FTP_SERVER: ${{ secrets.CHIN_FTP_SERVER }}
@@ -56,13 +61,12 @@ jobs:
           CHIN_FTP_PASSWORD: ${{ secrets.CHIN_FTP_PASSWORD }}
           MIV_TRACKING_MODE: check
         run: python3 scripts/deploy-miv-tracking.py
-      - name: Publish owner-approved tracker
+      - name: Publish and read back the approved CHIN planner
         env:
           CHIN_FTP_SERVER: ${{ secrets.CHIN_FTP_SERVER }}
           CHIN_FTP_USERNAME: ${{ secrets.CHIN_FTP_USERNAME }}
           CHIN_FTP_PASSWORD: ${{ secrets.CHIN_FTP_PASSWORD }}
           MIV_TRACKING_MODE: deploy
-          MIV_TRACKING_OWNER_APPROVED_COMMIT: 'b360a3c41e58acc8555f84ab4eeec40c61aeb53e'
         run: python3 scripts/deploy-miv-tracking.py
       - name: Verify public invoice-only tracking page
         run: |
@@ -70,6 +74,12 @@ jobs:
           grep -F 'Parcel tracking' /tmp/miv-track.html
           grep -F 'Invoice number' /tmp/miv-track.html
           ! grep -F 'name="code"' /tmp/miv-track.html
+          for asset in css/planner.css js/planner.js; do
+            curl --fail --silent --show-error --max-time 30 "https://chin.hambelelaorganic.com/assets/$asset?release=$GITHUB_SHA" -o /tmp/chin-asset
+            cmp "standalone/miv/assets/$asset" /tmp/chin-asset
+          done
+          curl --silent --show-error --max-time 30 -D /tmp/planner-headers -o /dev/null https://chin.hambelelaorganic.com/planner.php
+          grep -iE '^location: (/|https://chin.hambelelaorganic.com/)login.php' /tmp/planner-headers
       - uses: actions/upload-artifact@v4
         if: always()
         with:
