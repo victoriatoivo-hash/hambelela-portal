@@ -9,15 +9,36 @@ const website=[{product_id:100,variation_id:250,product_name:'Beeswax White',var
 const sizes=[{id:1,label:'250g',measurement_type:'weight',base_value:.25,base_unit:'kg'},{id:2,label:'500g',measurement_type:'weight',base_value:.5,base_unit:'kg'}];
 let linked=false,fail=false,includeArchivedFixture=false,responseFault=null;
 function rows(){return website.map((s,i)=>({client_key:'website-'+s.product_id+'-'+s.variation_id,id:0,product_id:linked?1:0,website_origin:true,product_name:s.product_name,category:'Waxes',short_code:linked?'BOI001':'',size_conversion_id:i+1,size_label:s.variation_name,website_key:s.product_id+':'+s.variation_id,website_status:'Linked',selling_price_inc_vat:s.active_price_inc_vat,product_cost_per_unit:linked?200*sizes[i].base_value:null,packaging_cost_ex_vat:null,issues:[],status:'Incomplete',basis:'weight'}));}
+let isolation=false,releasePreview=null,delayPreview=false,matchedBeaker=false,coneWasEdited=false;
+const cone={id:21,saved:true,product_id:21,product_name:'Supreme Cone',size_label:'1 unit',size_conversion_id:0,selling_price_inc_vat:125,website_key:'210:0',issues:[]};
+const beakerSite={product_id:220,variation_id:0,product_name:'GLASS BEAKER (1000 ML)',active_price_inc_vat:440};
+const beaker={id:22,product_name:'1000 ml glass beaker',short_code:'1MG001',landed_cost_id:22};
+const beakerRow={client_key:'beaker-site',product_id:0,website_key:'220:0',product_name:beakerSite.product_name,size_label:'1 unit',size_conversion_id:0,selling_price_inc_vat:440,issues:[]};
 w.fetch=async(url,opt={})=>{const action=new URL(url,w.location.href).searchParams.get('action'),body=opt.body?JSON.parse(opt.body):null;calls.push({action,body});let value;
+if(delayPreview&&action==='cost-link-preview'){delayPreview=false;await new Promise(resolve=>releasePreview=resolve);return {ok:false,json:async()=>({ok:false,message:'Old selection failed'})};}
+if(isolation&&action==='autosave'){
+ if(body.body.product_id===21)coneWasEdited=true;
+ return {ok:false,status:400,json:async()=>({ok:false,message:'This row changed in another tab.'})};
+}
+if(isolation&&body?.website_product_id===220&&action.startsWith('cost-')){
+ assert.equal(body.product_id,22);assert.equal(body.website_variation_id,'0');
+ if(action==='cost-link-preview'||action==='cost-unlink-preview')value={...body,ok:true,token:'beaker-token',supplier_product:beaker.product_name,website_product:beakerSite.product_name,rows:[{website_key:'220:0',variation:'1 unit',contents_cost:136.8,working_price:440}]};
+ else{assert.equal(body.token,'beaker-token');matchedBeaker=action==='cost-link-save';beaker.woo_product_id=matchedBeaker?220:null;value={ok:true,message:'Match updated'};}
+ return {ok:true,json:async()=>value};
+}
 if(responseFault&&action===responseFault.action){const fault=responseFault;responseFault=null;return{ok:true,status:200,redirected:!!fault.login,url:fault.login?'https://portal.example/login.php?return=pricing':'',json:async()=>{if(fault.html)throw new SyntaxError('Unexpected token <');return fault.value}};}
 if(action==='bootstrap'){const resultRows=rows(),first=resultRows[0];if(linked)resultRows.push({...first,client_key:'website-100-999',website_key:'100:999',size_conversion_id:null,size_label:'Custom size',product_cost_per_unit:null});value={rows:resultRows,sheet_entries:linked?[{row_key:'matching-draft-250',revision:2,row:first,body:{...first,website_origin:true,packaging_mode:'setup'},note:''}]:[],products:[product],website,sizes,setups:[],materials:[],settings:{retail_vat_rate:15}};}
-else if(action==='cost-link-preview')value={ok:true,token:'preview-token',supplier_product:product.product_name,short_code:product.short_code,website_product:website[0].product_name,cost_per_base:200,base_unit:'kg',rows:website.filter(s=>!Number(body.website_variation_id)||s.variation_id===Number(body.website_variation_id)).map(s=>({variation:s.variation_name,contents_cost:200*Number(s.variation_id)/1000,working_price:s.active_price_inc_vat,packaging_missing:true}))};
+else if(action==='cost-link-preview')value={...body,ok:true,token:'preview-token',supplier_product:product.product_name,short_code:product.short_code,website_product:website[0].product_name,cost_per_base:200,base_unit:'kg',rows:website.filter(s=>!Number(body.website_variation_id)||s.variation_id===Number(body.website_variation_id)).map(s=>({website_key:s.product_id+':'+s.variation_id,variation:s.variation_name,contents_cost:200*Number(s.variation_id)/1000,working_price:s.active_price_inc_vat,packaging_missing:true}))};
 else if(action==='cost-link-save'){if(fail)value={ok:false,message:'The cost source changed. Preview again.'};else{linked=true;product.woo_product_id=100;value={ok:true,message:'Linked without website changes'};}}
-else if(action==='cost-unlink-preview')value={ok:true,token:'remove-token',supplier_product:product.product_name,website_product:website[0].product_name,rows:website.map(s=>({variation:s.variation_name,working_price:s.active_price_inc_vat}))};
+else if(action==='cost-unlink-preview')value={...body,ok:true,token:'remove-token',supplier_product:product.product_name,website_product:website[0].product_name,rows:website.map(s=>({website_key:s.product_id+':'+s.variation_id,variation:s.variation_name,working_price:s.active_price_inc_vat}))};
 else if(action==='cost-unlink-save'){linked=false;product.woo_product_id=null;value={ok:true,message:'Link removed, prices preserved'};}
 else throw new Error('Unexpected write or action: '+action);
 if(action==='bootstrap'&&includeArchivedFixture){const row={...rows()[0],client_key:'retired-supplier-draft',website_key:'',product_id:0,product_name:'Retired supplier placeholder'};value.sheet_entries.push({row_key:'retired-supplier-draft',revision:1,row,body:{product_id:0,size_conversion_id:'',website_key:'',selling_price_inc_vat:'',packaging_mode:'setup'}});}
+if(isolation&&action==='bootstrap'){
+ value.products.push(beaker);value.website=[...value.website,beakerSite];
+ value.rows.push(cone,{...beakerRow,product_id:matchedBeaker?22:0});
+ if(coneWasEdited)value.sheet_entries.push({row_key:'price-row-21',revision:2,row:{...cone,selling_price_inc_vat:135},body:{...cone,selling_price_inc_vat:135}});
+}
 return{ok:value.ok!==false,json:async()=>value};};
 // This exact Git version matches the live shared script. It is a read-only
 // dependency: the release must not replace its newer notification behaviour.
@@ -45,7 +66,7 @@ matches=await searchDropdown('product_id','no matching item');assert.equal(match
 assert.ok(one('.rp-cost-link-confirm input').nextElementSibling.matches('span'),'Checkbox text has a separate aligned text container');
 change('[name="product_id"]','1');change('[name="website_variation_id"]','0');assert.equal(calls.filter(c=>c.action==='cost-link-save').length,0);click('[data-link-preview]');await flush();assert.equal(d.querySelectorAll('[data-link-results] tbody tr').length,2);assert.match(one('[data-link-results]').textContent,/50.00.*155.00.*100.00.*293.00/);
 // A malformed 200 response used to fall through to result.rows.map and leave a broken plan.
-for(const fault of [{html:true},{login:true},{value:null},{value:[]},{value:{}},{value:{ok:true,token:'x'}},{value:{ok:true,token:'x',rows:[]}},{value:{ok:true,token:'x',rows:[null]}},{value:{ok:true,rows:[{}]}}]){
+for(const fault of [{html:true},{login:true},{value:null},{value:[]},{value:{}},{value:{ok:true,token:'x'}},{value:{ok:true,token:'x',rows:[]}},{value:{ok:true,token:'x',rows:[null]}},{value:{ok:true,rows:[{}]}},{value:{ok:true,product_id:99,website_product_id:100,website_variation_id:0,token:'other',rows:[{website_key:'100:250'}]}},{value:{ok:true,product_id:1,website_product_id:100,website_variation_id:0,token:'other',rows:[{website_key:'123:250'}]}}]){
  responseFault={action:'cost-link-preview',...fault};click('[data-link-preview]');await flush();
  assert.match(one('[data-link-error]').textContent,/response|session|preview|request/i);assert.doesNotMatch(one('[data-link-error]').textContent,/reading 'map'/);
  assert.equal(one('[name="product_id"]').value,'1','Failed preview retains supplier selection');assert.equal(one('[data-link-results]').textContent,'');assert.ok(one('.rp-cost-link-dialog [type="submit"]').disabled);assert.equal(one('[data-link-preview]').disabled,false);
@@ -62,5 +83,32 @@ one('[name="unlink_reason"]').value='Wrong product grade';submit();submit();awai
 includeArchivedFixture=true;click('[data-rp-refresh]');await flush();assert.ok(d.querySelector('[data-row="retired-supplier-draft"]'),'Saved source draft is initially visible');
 includeArchivedFixture=false;click('[data-rp-refresh]');await flush();assert.equal(d.querySelector('[data-row="retired-supplier-draft"]'),null,'Server-retired clean draft does not linger after refresh');
 click('[data-link-supplier]');assert.equal(one('[name="website_variation_id"]').value,'250','Clicked row defaults to that variation only');change('[name="product_id"]','1');click('[data-link-preview]');await flush();assert.equal(d.querySelectorAll('[data-link-results] tbody tr').length,1,'Only selected variation previewed');assert.equal(calls.filter(c=>c.action==='cost-link-preview').at(-1).body.website_variation_id,'250');change('[name="website_variation_id"]','500');assert.ok(one('.rp-cost-link-dialog [type="submit"]').disabled,'Changing shape invalidates approval');click('[data-link-preview]');await flush();assert.match(one('[data-link-results]').textContent,/500g/);assert.doesNotMatch(one('[data-link-results]').textContent,/250g/);change('[name="website_variation_id"]','');click('[data-link-preview]');await flush();assert.match(one('[data-link-error]').textContent,/Choose a specific variation/);one('.rp-cost-link-overlay').click();
-assert.deepEqual(errors,[]);assert.ok(calls.every(c=>['bootstrap','cost-link-preview','cost-link-save','cost-unlink-preview','cost-unlink-save'].includes(c.action)),'Matching performs no price save or sync');console.log('Matching UI: explicit choices, preview, confirmation, stale errors, duplicate clicks, audited removal, retired draft refresh and no website writes PASS');fixtureObservers.forEach(observer=>observer.disconnect());dom.window.close();
+assert.deepEqual(errors,[]);assert.ok(calls.every(c=>['bootstrap','cost-link-preview','cost-link-save','cost-unlink-preview','cost-unlink-save'].includes(c.action)),'Matching performs no price save or sync');
+isolation=true;click('[data-rp-refresh]');await flush();
+async function editPrice(selector,amount){
+ const input=one(selector+' [data-field]');input.value=amount;
+ input.dispatchEvent(new w.Event('input',{bubbles:true}));input.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+ await flush();
+}
+await editPrice('[data-row="id-21"]','398');
+assert.match(one('[data-rp-drafts]').textContent,/Save failed for Supreme Cone/);
+click('[data-row="beaker-site"] [data-link-supplier]');change('[name="product_id"]','22');
+delayPreview=true;click('[data-link-preview]');change('[name="website_product_id"]','100');releasePreview();await flush();
+assert.equal(one('[data-link-error]').textContent,'','An obsolete preview error cannot appear on the next product');
+change('[name="website_product_id"]','220');click('[data-link-preview]');await flush();
+assert.match(one('[data-link-results]').textContent,/glass beaker.*440.00/i);
+one('[name="confirmed"]').checked=true;submit();await flush();
+assert.equal(matchedBeaker,true,'An unrelated row conflict does not block confirming the beaker');
+assert.equal(one('[data-row="id-21"] [data-field]').value,'398','Refresh retains the conflicting local edit on its original row');
+assert.match(one('[data-rp-drafts]').textContent,/Supreme Cone/);
+assert.ok(w.localStorage.length>0);
+click('[data-row="beaker-site"] [data-link-supplier]');click('[data-unlink-preview]');await flush();
+one('[name="unlink_reason"]').value='Fixture correction';one('[name="confirmed"]').checked=true;submit();await flush();assert.equal(matchedBeaker,false,'Correction also ignores unrelated edits');
+click('[data-link-close]');await editPrice('[data-row="beaker-site"]','445');
+click('[data-row="beaker-site"] [data-link-supplier]');change('[name="product_id"]','22');click('[data-link-preview]');await flush();one('[name="confirmed"]').checked=true;submit();await flush();
+assert.match(one('[data-link-error]').textContent,/GLASS BEAKER/);assert.doesNotMatch(one('[data-link-error]').textContent,/Supreme Cone/);assert.equal(matchedBeaker,false,'Pending target row blocks the match');
+click('[data-link-close]');click('[data-row="id-21"] [data-actions]');click('[data-action="latest"]');await flush();
+assert.equal(one('[data-row="price-row-21"] [data-field]').value,'135','Explicitly discarding a rejected edit restores the latest server value');
+assert.equal(one('[data-row="beaker-site"] [data-field]').value,'445','Resolving one row retains the other edit');
+assert.deepEqual(errors,[]);console.log('Matching UI: explicit choices, preview, confirmation, stale errors, duplicate clicks, audited removal, retired draft refresh and no website writes PASS');fixtureObservers.forEach(observer=>observer.disconnect());dom.window.close();
 })().catch(e=>{console.error(e);dom.window.close();process.exitCode=1;});

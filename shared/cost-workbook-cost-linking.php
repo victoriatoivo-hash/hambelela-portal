@@ -132,14 +132,20 @@ function rpl_preview(PDO $pdo,array $input,array $settings): array {
         if(empty($b['website_key'])||isset($unitArchives[$id]))continue;
         $unitMoves[$id]=rpl_unit_draft_body($approvedUnit,$b,$sites[0],$pid,$approvedId);
     }
-    $rows=[];$savedRows=rpm_rows($pdo,$s,$settings);unset($s['unlinked'][$parent]);foreach($sites as $site)unset($s['unlinked_variations'][$parent.':'.$site['variation_id']]); // Explicit preview only; save still requires its token and confirmation.
+    $rows=[];$savedRows=[];
+    foreach(rpm_rows($pdo,$s,$settings) as $saved){
+        if(empty($saved['saved'])||empty($saved['website_key']))continue;
+        [$savedParent,$savedVariation]=explode(':',$saved['website_key']);
+        if(rpl_in_scope($parent,$variation,(int)$savedParent,(int)$savedVariation))$savedRows[$saved['website_key']]=$saved;
+    }
+    unset($s['unlinked'][$parent]);foreach($sites as $site)unset($s['unlinked_variations'][$parent.':'.$site['variation_id']]); // Explicit preview only; save still requires its token and confirmation.
     foreach($sites as $site){
         $key=$site['product_id'].':'.$site['variation_id'];$size=rpm_site_size($site,rpm_sizes($s,$p));
         if($size===null&&in_array($p['costing_basis'],['count','ready_made'],true))$size=0;
         $body=['product_id'=>$pid,'size_conversion_id'=>$size,'website_key'=>$key,'website_confirmed'=>true,'selling_price_inc_vat'=>$site['active_price_inc_vat'],'packaging_mode'=>'setup'];
         $body=array_merge($body,$site['retained_body']??[],['product_id'=>$pid,'website_key'=>$key]);
         if($approvedId)$body=array_merge($body,$approvedUnit,['website_key'=>$key,'website_confirmed'=>true]);
-        foreach($savedRows as $saved)if(!empty($saved['saved'])&&($saved['website_key']??'')===$key)$body=array_merge($body,$saved);
+        if(isset($savedRows[$key]))$body=array_merge($body,$savedRows[$key]);
         foreach($drafts as $draft){$b=json_decode($draft['payload_json'],true)?:[];if(($b['website_key']??'')===$key && (int)$draft['owner_id']===rp_user()['id'])$body=array_merge($b,['product_id'=>$pid,'size_conversion_id'=>($b['size_conversion_id']??'')!==''?$b['size_conversion_id']:$size]);}
         foreach($drafts as $draft)if((int)$draft['owner_id']===rp_user()['id']&&isset($unitMoves[(int)$draft['id']]))$body=array_merge($body,$unitMoves[(int)$draft['id']]);
         $row=rps_row($body,$s,$settings);

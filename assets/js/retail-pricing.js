@@ -19,6 +19,15 @@ async function request(action,options={}){
  if(action==='autosave'&&(result.ok!==true||result.row_key!==options.body.row_key||result.revision!==Number(options.body.revision)+1||!result.body||typeof result.body!=='object'||Array.isArray(result.body)||!result.row||typeof result.row!=='object'||Array.isArray(result.row)))throw new Error('The workbook did not confirm this save. Your edit is retained for retry.');
  if(/^cost-(?:un)?link-/.test(action)&&result.ok!==true)throw new Error('The portal did not confirm this matching request. Please retry.');
  if(/^cost-(?:un)?link-preview$/.test(action)&&(!Array.isArray(result.rows)||!result.rows.length||result.rows.some(row=>!row||typeof row!=='object'||Array.isArray(row))||typeof result.token!=='string'||!result.token.trim()))throw new Error('The matching preview was incomplete. Please retry Preview Selected Match. No link has been saved.');
+ if(/^cost-(?:un)?link-preview$/.test(action)){
+  const selection=options.body;
+  const sameSelection=['product_id','website_product_id','website_variation_id'].every(k=>String(result[k])===String(selection[k]));
+  const sameSizes=result.rows.every(row=>{
+   const [parent,variation]=String(row.website_key||'').split(':');
+   return parent===String(selection.website_product_id)&&/^\d+$/.test(variation)&&(!Number(selection.website_variation_id)||variation===String(selection.website_variation_id));
+  });
+  if(!sameSelection||!sameSizes)throw Error('The preview does not match the selected product and size. Preview the match again.');
+ }
  return result;
 }
 const themeSelects=node=>{if(!(node instanceof Element))return;const selects=[...(node.matches('select')?[node]:[]),...node.querySelectorAll('select')];selects.filter(select=>!select.matches('[data-custom-select-ready]')).forEach(select=>{select.dataset.portalCustomSelect='';select.dataset.portalSelectVariant=select.matches('[data-packaging]')?'cost-packaging':mode==='pricing'?'cost-olive':'input-vat'});window.PortalCustomSelect?.initialise(node.matches('select')?(node.parentElement||root):node)};
@@ -129,11 +138,11 @@ function retainPending(d){
 function queueSave(tr,d){if(!d)return;if(tr)d.element=tr;if(!hasPendingEdit(d)){retainPending(d);return}if(d.busy||d.error||d.pending)return;retainPending(d);clearTimeout(d.timer);d.timer=setTimeout(()=>commitRow(key(d.original)),650)}
 function hasPendingEdit(d){return d.busy||d.inflight||priceSignature(d.body)!==d.ack}
 function pendingCount(){return [...drafts.values()].filter(hasPendingEdit).length}
-function pendingSaveMessage(){
- const d=[...drafts.values()].find(d=>d.error&&hasPendingEdit(d))||[...drafts.values()].find(hasPendingEdit);
+function pendingSaveMessage(pending){
+ const d=pending.find(d=>d.error)||pending[0];
  if(!d)return '';
  const name=[d.row.product_name||d.body.manual_name||'New item',d.row.size_label].filter(Boolean).join(' · ');
- return d.error?`Save failed for ${name}: ${d.error} Open the row’s Actions to retry.`:`Waiting for ${name} to finish saving.`;
+ return d.error?`Save failed for ${name}: ${d.error} Open the row’s Actions to review the edit.`:`Waiting for ${name} to finish saving.`;
 }
 function calculateDraft(d){
  d.body=autoVat(d.body);
@@ -185,7 +194,7 @@ function renderSaveSummary(){
  const messages=[];
  if(pending.length){
   if(pending.every(d=>d.busy))messages.push('Saving pricing changes…');
-  else messages.push(pending.length+' row'+(pending.length===1?'':'s')+' with unsaved changes · '+(pending.some(d=>d.error)?pendingSaveMessage():'Autosave enabled'));
+  else messages.push(pending.length+' row'+(pending.length===1?'':'s')+' with unsaved changes · '+(pending.some(d=>d.error)?pendingSaveMessage(pending):'Autosave enabled'));
  }
  if(drawerHasChanges())messages.push('Unsaved changes in pricing details');
  $('[data-rp-drafts]').textContent=messages.join(' · ')||'All changes saved · Internal pricing sheet only';
@@ -228,7 +237,7 @@ async function commitRow(target,explicit=false){
  d.inflight=d.inflight||{row_key:d.sheetKey,revision:d.serverRevision,mutation_id:crypto.randomUUID(),body:JSON.parse(JSON.stringify(d.body))};
  const sent=d.inflight;d.busy=true;d.error='';retainPending(d);if(tr)paintSaveState(tr,d);
  try{const result=await request('autosave',{method:'POST',body:sent});
-  const newer=priceSignature(d.body)!==priceSignature(sent.body);d.serverRevision=result.revision;d.inflight=null;d.ack=priceSignature(result.body);d.note=result.note||'';
+  const newer=priceSignature(d.body)!==priceSignature(sent.body);d.serverRevision=result.revision;d.inflight=null;d.saveRejected=false;d.ack=priceSignature(result.body);d.note=result.note||'';
   const saved={...result.row,client_key:k,sheet_key:d.sheetKey,sheet_revision:result.revision,sheet_body:result.body,sheet_note:result.note};d.original=saved;localRows.set(k,saved);data.rows=data.rows.filter(r=>{if(key(r)===k)return false;const superseded=!r.saved&&!drafts.has(key(r))&&((saved.website_key&&r.website_key===saved.website_key)||(!r.website_key&&num(saved.product_id)>0&&num(r.product_id)===num(saved.product_id)&&(r.size_conversion_id==null||String(r.size_conversion_id)===String(saved.size_conversion_id))));if(superseded)rowElement(key(r))?.remove();return !superseded});
   if(newer){d.body.id=result.body.id||0;d.body.version=result.body.version||0;d.row.id=d.body.id;d.row.version=d.body.version;d.row.saved=!!d.body.id;}else{d.body={...result.body};d.row={...saved};}
   if(tr&&saved.saved&&!saved.manual_name){$('[data-product-identity]',tr).innerHTML='<strong class="rp4-product-name">'+esc(saved.product_name)+'</strong>';tr.classList.remove('rp-sheet__row--new')}
@@ -238,7 +247,7 @@ async function commitRow(target,explicit=false){
   if(!bulkPackagingBusy)request('bootstrap').then(latest=>{data.summary=latest.summary;data.last_sync=latest.last_sync;renderPricingSummary()}).catch(()=>{});
  }catch(x){
   // A validation rejection rolled back. A lost response must replay its original mutation.
-  if(x.autosaveRejected)d.inflight=null;
+  d.saveRejected=!!x.autosaveRejected;if(d.saveRejected)d.inflight=null;
   d.error=x.message;retainPending(d);if(rowElement(k)||tr)paintSaveState(rowElement(k)||tr,d)}
  finally{d.busy=false;if(rowElement(k)||tr)paintSaveState(rowElement(k)||tr,d);draftCount();if(!d.error)queueSave(rowElement(k)||tr,d)}
 }
@@ -326,11 +335,21 @@ function decorateCostLink(tr,r){
  let flags=$('[data-cost-flags]',tr);if(!flags){flags=document.createElement('small');flags.dataset.costFlags='';$('.retail-pricing__status',tr).parentElement.append(flags);}
  flags.textContent=[r.website_key?'Website Linked':'Website Not Linked',num(r.product_id)?(r.product_cost_per_unit==null?'Supplier Linked · Size/Cost Review':'Supplier Cost Linked'):'Supplier Cost Missing',r.packaging_cost_ex_vat==null?'Packaging Missing':'Packaging Linked'].join(' · ');
 }
+// The server checks the supplier's internal rows plus the selected website sizes.
+function matchesCostSelection(row,selection){
+ if(!row)return false;
+ const [parent,variation]=String(row.website_key||'').split(':');
+ return (num(row.product_id)>0&&num(row.product_id)===selection.product_id)||
+  (num(parent)===selection.website_product_id&&(!num(selection.website_variation_id)||num(variation)===num(selection.website_variation_id)));
+}
+function draftMatchesCostSelection(d,selection){
+ return [d.original,d.body,d.inflight?.body].some(row=>matchesCostSelection(row,selection));
+}
 let costLinkOverlay=null;
 function openCostLink(row={}){
- closeCellEditor(false);costLinkOverlay?.remove();const focus=document.activeElement,overlay=document.createElement('div');costLinkOverlay=overlay;overlay.className='rp-cost-link-overlay';
+ if(costLinkOverlay)return;closeCellEditor(false);const focus=document.activeElement,overlay=document.createElement('div');costLinkOverlay=overlay;overlay.className='rp-cost-link-overlay';
  overlay.innerHTML='<form class="rp-cost-link-dialog" role="dialog" aria-modal="true" aria-label="Link supplier cost to website product"><header><div><span class="rp-cost-link-eyebrow">COST WORKBOOK · PRODUCT MATCHING</span><h2>Link Supplier Cost</h2></div><button type="button" data-link-close aria-label="Close supplier link">×</button></header><div class="rp-cost-link-body"><p class="rp-cost-link-intro">Connect an approved supplier cost to the same website product and grade. Preview the cost for each size before confirming.</p><div class="rp-cost-link-fields"><section><span class="rp-cost-link-step">01 · WEBSITE PRODUCT</span><label for="rp-link-website">Choose website product</label><select id="rp-link-website" name="website_product_id" aria-label="Website product"><option value="">Select website product</option></select><small>Search the dropdown by product name or website SKU.</small><label for="rp-link-variation">Apply supplier cost to</label><select id="rp-link-variation" name="website_variation_id" aria-label="Website variation"><option value="">Choose a variation</option></select><small>Choose one shape or variation. Use all sizes only when they share the same supplier source.</small></section><section><span class="rp-cost-link-step">02 · SUPPLIER COST</span><label for="rp-link-supplier">Choose supplier cost</label><select id="rp-link-supplier" name="product_id" aria-label="Supplier cost product"><option value="">Select supplier cost product</option></select><small>Search by product, internal code or supplier. Suggestions are not automatic matches.</small></section></div><div class="rp-cost-link-preview-action"><button type="button" data-link-preview>Preview Selected Match</button><span>Only the selected variation(s) will be linked.</span></div><div data-link-results aria-live="polite"></div><label class="rp-cost-link-confirm"><input name="confirmed" type="checkbox"><span>I confirm these are the same product and grade, and approve this link for the displayed website sizes.</span></label><p class="rp-cost-link-note">Existing working prices, website prices, stock, names and purchase/pricing history are preserved. Missing sizes and packaging remain flagged, not treated as zero.</p><p data-link-error role="alert"></p></div><footer><button type="button" data-link-close>Cancel</button><button type="submit" disabled>Confirm Supplier Link</button></footer></form>';
- document.body.append(overlay);const form=$('form',overlay),results=$('[data-link-results]',form),error=$('[data-link-error]',form),apply=$('[type="submit"]',form);let plan=null,busy=false,removing=false;
+ document.body.append(overlay);const form=$('form',overlay),results=$('[data-link-results]',form),error=$('[data-link-error]',form),apply=$('[type="submit"]',form);let plan=null,busy=false,removing=false,selectionRevision=0;
  const removal=document.createElement('section');removal.className='rp-cost-link-removal';removal.hidden=true;removal.innerHTML='<strong>Correct an existing match</strong><p>Remove the incorrect link first, then select the correct supplier. No invoice, website price or historical pricing version is deleted.</p><button type="button" data-unlink-preview>Preview Removal of Current Link</button><label>Reason for correction<textarea name="unlink_reason" maxlength="1000" rows="2" placeholder="Explain why this match is incorrect"></textarea></label>';$('.rp-cost-link-fields',form).after(removal);
  const parentMap=new Map();for(const w of data.website){const id=String(w.product_id);if(!parentMap.has(id))parentMap.set(id,{...w,skus:new Set()});if(w.sku)parentMap.get(id).skus.add(w.sku)}
  const parents=[...parentMap.values()].map(w=>({...w,searchSkus:[...w.skus].join(' / ')}));
@@ -342,7 +361,7 @@ function openCostLink(row={}){
   const candidates=data.products.filter(p=>p.landed_cost_id).map(p=>({p,score:[...words(p.product_name)].filter(w=>tokens.has(w)).length})).sort((a,b)=>b.score-a.score||a.p.product_name.localeCompare(b.p.product_name));
   form.elements.product_id.innerHTML='<option value="">Select supplier cost product</option>'+candidates.map(({p,score})=>'<option value="'+p.id+'">'+(score?'Suggested · ':'')+esc(p.product_name+' · '+p.short_code+' · '+(p.supplier_name||''))+'</option>').join('');form.elements.product_id.value=selectedProduct;
  }
- const invalidate=()=>{plan=null;removing=false;apply.disabled=true;apply.textContent='Confirm Supplier Link';$('.rp-cost-link-confirm span',form).textContent='I confirm these are the same product and grade, and approve this link for the displayed website sizes.';form.elements.confirmed.checked=false;results.replaceChildren();error.textContent='';};
+ const invalidate=()=>{selectionRevision++;plan=null;removing=false;apply.disabled=true;apply.textContent='Confirm Supplier Link';$('.rp-cost-link-confirm span',form).textContent='I confirm these are the same product and grade, and approve this link for the displayed website sizes.';form.elements.confirmed.checked=false;results.replaceChildren();error.textContent='';};
  function variationChoices(preferred){
   const control=form.elements.website_variation_id,parent=num(form.elements.website_product_id.value),sites=data.website.filter(w=>num(w.product_id)===parent),old=preferred??control.value;
   control.innerHTML='<option value="">Choose a variation</option>'+sites.filter(w=>num(w.variation_id)>0).map(w=>'<option value="'+w.variation_id+'">'+esc(w.variation_name||w.sku||('Variation #'+w.variation_id))+'</option>').join('')+'<option value="0">'+(sites.some(w=>num(w.variation_id)>0)?'All sizes / variations — same source cost':'This product — 1 unit')+'</option>';
@@ -360,23 +379,36 @@ function openCostLink(row={}){
  updateRemoval();['website_product_id','product_id','website_variation_id'].forEach(k=>form.elements[k].onchange=()=>{invalidate();choices();if(k==='website_product_id')variationChoices('');updateRemoval()});
  const selectedInput=()=>({product_id:num(form.elements.product_id.value),website_product_id:num(form.elements.website_product_id.value),website_variation_id:form.elements.website_variation_id.value});
  $('[data-unlink-preview]',form).onclick=async()=>{
-  if(busy)return;invalidate();const input={...selectedInput(),product_id:num(removal.dataset.productId)};busy=true;
-  try{const result=await request('cost-unlink-preview',{method:'POST',body:input});if(input.website_product_id!==num(form.elements.website_product_id.value)||input.website_variation_id!==form.elements.website_variation_id.value)return;plan={...result,unlinkInput:input};removing=true;
+  if(busy)return;invalidate();const revision=selectionRevision,input={...selectedInput(),product_id:num(removal.dataset.productId)};busy=true;
+  try{const result=await request('cost-unlink-preview',{method:'POST',body:input});if(revision!==selectionRevision)return;plan={...result,input};removing=true;
    results.innerHTML='<h3>Remove '+esc(result.supplier_product)+' → '+esc(result.website_product)+'</h3><p>These sizes will show Supplier Cost Missing. Current costs and margins will remain blank until you confirm the correct source. Working prices stay unchanged.</p><div class="rp-cost-link-table"><table><thead><tr><th>Website Size</th><th>Working Price Retained</th></tr></thead><tbody>'+result.rows.map(r=>'<tr><td>'+esc(r.variation||r.website_key)+'</td><td>'+fmt(r.working_price)+'</td></tr>').join('')+'</tbody></table></div>';
    $('.rp-cost-link-confirm span',form).textContent='I confirm removal of this supplier link for all displayed sizes, with prices and history retained.';apply.textContent='Confirm Removal';apply.disabled=false;
-  }catch(e){error.textContent=e.message}finally{busy=false}
+  }catch(e){if(revision===selectionRevision)error.textContent=e.message}finally{busy=false}
  };
  $('[data-link-preview]',form).onclick=async()=>{
-  if(busy)return;invalidate();const input=selectedInput();if(input.website_variation_id===''){error.textContent='Choose a specific variation, or explicitly choose all sizes.';form.elements.website_variation_id.focus();return}busy=true;const previewButton=$('[data-link-preview]',form);previewButton.disabled=true;previewButton.textContent='Preparing preview…';results.setAttribute('aria-busy','true');
-  try{const result=await request('cost-link-preview',{method:'POST',body:input});if(JSON.stringify(input)!==JSON.stringify(selectedInput()))return;plan=result;
+  if(busy)return;invalidate();const revision=selectionRevision,input=selectedInput();if(input.website_variation_id===''){error.textContent='Choose a specific variation, or explicitly choose all sizes.';form.elements.website_variation_id.focus();return}busy=true;const previewButton=$('[data-link-preview]',form);previewButton.disabled=true;previewButton.textContent='Preparing preview…';results.setAttribute('aria-busy','true');
+  try{const result=await request('cost-link-preview',{method:'POST',body:input});if(revision!==selectionRevision)return;plan={...result,input};
    results.innerHTML='<h3>'+esc(result.supplier_product+' → '+result.website_product)+'</h3>'+(result.warning?'<p role="alert">'+esc(result.warning)+'</p>':'')+'<p>'+esc(result.short_code)+' · '+fmt(result.cost_per_base)+' / '+esc(result.base_unit)+'</p><div class="rp-cost-link-table"><table><thead><tr><th>Website Size</th><th>Contents Cost</th><th>Working Price</th><th>Review</th></tr></thead><tbody>'+result.rows.map(r=>'<tr><td>'+esc(r.variation||r.size)+'</td><td>'+fmt(r.contents_cost)+'</td><td>'+fmt(r.working_price)+'</td><td>'+esc(r.contents_cost==null?'Size / source review':r.packaging_missing?'Packaging Missing':'Cost available')+'</td></tr>').join('')+'</tbody></table></div>';apply.disabled=false;
-  }catch(e){error.textContent=e.message}finally{busy=false;previewButton.disabled=false;previewButton.textContent='Preview Selected Match';results.removeAttribute('aria-busy')}
+  }catch(e){if(revision===selectionRevision)error.textContent=e.message}finally{busy=false;previewButton.disabled=false;previewButton.textContent='Preview Selected Match';results.removeAttribute('aria-busy')}
  };
  form.onsubmit=async e=>{
-  e.preventDefault();if(busy||!plan)return;if(!form.elements.confirmed.checked){error.textContent=removing?'Confirm removal of this supplier link after reviewing the sizes.':'Confirm that both names refer to the same product and grade.';return}if(pendingCount()){error.textContent=pendingSaveMessage();return}
+  e.preventDefault();if(busy||!plan)return;if(!form.elements.confirmed.checked){error.textContent=removing?'Confirm removal of this supplier link after reviewing the sizes.':'Confirm that both names refer to the same product and grade.';return}const selection=plan.input;
+  const pending=[...drafts.values()].filter(d=>hasPendingEdit(d)&&draftMatchesCostSelection(d,selection));
+  if(pending.length){error.textContent=pendingSaveMessage(pending);return}
   if(removing&&!form.elements.unlink_reason.value.trim()){error.textContent='Enter a reason for correcting this supplier link.';form.elements.unlink_reason.focus();return}
-  busy=true;apply.disabled=true;
-  try{const wasRemoval=removing,parent=plan.unlinkInput?.website_product_id,variation=plan.unlinkInput?.website_variation_id;const result=await request(removing?'cost-unlink-save':'cost-link-save',{method:'POST',body:{...(removing?plan.unlinkInput:selectedInput()),token:plan.token,confirmed:true,...(removing?{reason:form.elements.unlink_reason.value.trim()}:{})}});busy=false;close();for(const [k,d] of drafts){if(!hasPendingEdit(d)){clearTimeout(d.timer);drafts.delete(k)}}for(const k of localRows.keys()){if(!drafts.has(k))localRows.delete(k)}await loadPricing();toast(result.message);if(wasRemoval)openCostLink({website_key:parent+':'+variation,product_id:0})}catch(e){error.textContent=e.message;invalidate();error.textContent=e.message}finally{busy=false;apply.disabled=!plan}
+  busy=true;apply.disabled=true;form.inert=true;
+  const wasRemoval=removing;
+  try{
+   const result=await request(wasRemoval?'cost-unlink-save':'cost-link-save',{method:'POST',body:{...selection,token:plan.token,confirmed:true,...(wasRemoval?{reason:form.elements.unlink_reason.value.trim()}:{})}});
+   busy=false;close();
+   for(const [k,d] of drafts){
+    if(!hasPendingEdit(d)&&draftMatchesCostSelection(d,selection)){clearTimeout(d.timer);drafts.delete(k)}
+   }
+   for(const [k,r] of localRows){if(!drafts.has(k)&&matchesCostSelection(r,selection))localRows.delete(k)}
+   if(!await loadPricing()){toast('Supplier link '+(wasRemoval?'removed':'saved')+'. Refresh the pricing sheet to see the latest rows.',true);return}
+   toast(result.message);
+   if(wasRemoval)openCostLink({website_key:selection.website_product_id+':'+selection.website_variation_id,product_id:0});
+  }catch(e){invalidate();error.textContent=e.message}finally{busy=false;form.inert=false;apply.disabled=!plan}
  };
  ($('.portal-custom-select-trigger',form)||form.elements.website_product_id).focus();
 }
@@ -394,11 +426,24 @@ function openSizePicker(tr){
  popup.addEventListener('click',async e=>{const choice=e.target.closest('[data-size]');if(!choice)return;const value=choice.dataset.size,existing=allRows().find(r=>r.saved&&num(r.product_id)===num(b.product_id)&&String(r.size_conversion_id)===value);if(existing){showExisting(existing);return}const other=[...localRows.values()].find(r=>b.product_id&&key(r)!==tr.dataset.row&&num((drafts.get(key(r))?.body||bodyFor(r)).product_id)===num(b.product_id)&&String((drafts.get(key(r))?.body||bodyFor(r)).size_conversion_id)===value);if(other){showExisting(other);return}let target=tr,d=source||draftFor(original);closeCellEditor();if(original.saved){target=addSheetRow(b.product_id);closeCellEditor();d=drafts.get(target.dataset.row)}await changeSize(d,value);if(target.isConnected){updateRow(target,d);$('[data-packaging]',target).focus()}});
  anchorEditor(popup,$('[data-size-cell]',tr));$('button',popup)?.focus();
 }
+async function discardRejectedEdit(d){
+ const retained=d.retained,signature=priceSignature(d.body),k=key(d.original);
+ try{
+  const latest=await request('bootstrap');
+  if(!Array.isArray(latest.rows)||!Array.isArray(latest.sheet_entries))throw Error('Could not load the latest saved row. Your edit is still here.');
+  if(drafts.get(k)!==d||d.busy||d.inflight||!d.saveRejected||priceSignature(d.body)!==signature)return;
+  clearTimeout(d.timer);clearTimeout(d.previewTimer);
+  const storageKey=pendingPrefix+d.sheetKey;
+  if(retained&&localStorage.getItem(storageKey)===retained)localStorage.removeItem(storageKey);
+  drafts.delete(k);localRows.delete(k);
+  await loadPricing(latest);
+ }catch(e){toast(e.message,true)}
+}
 function openActions(tr){
  const original=findRow(tr.dataset.row),d=drafts.get(tr.dataset.row);if(d?.busy)return;const popup=document.createElement('div');popup.className='rp-sheet__actions-menu';popup.setAttribute('role','menu');
- const entries=[['size','Add Another Size'],['cost','View Cost Breakdown'],['history','View Pricing History'],['refresh','Refresh Product Cost'],['website','Link Website Variation']];if(d?.error)entries.push(['retry','Retry Save'],['cancel','Cancel Changes']);if(!original.saved)entries.push(['remove','Remove Draft Row']);
+ const entries=[['size','Add Another Size'],['cost','View Cost Breakdown'],['history','View Pricing History'],['refresh','Refresh Product Cost'],['website','Link Website Variation']];if(d?.error)entries.push(['retry','Retry Save'],['cancel','Cancel Changes']);if(d?.saveRejected)entries.push(['latest','Discard local edits and load saved row']);if(!original.saved)entries.push(['remove','Remove Draft Row']);
  popup.innerHTML=(d?.error?'<p role="alert">'+esc(d.error)+'</p>':'')+entries.map(([id,label])=>'<button type="button" role="menuitem" data-action="'+id+'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7"/></svg>'+label+'</button>').join('');
- popup.addEventListener('click',async e=>{const action=e.target.closest('[data-action]')?.dataset.action;if(!action)return;closeCellEditor();if(action==='size')addSheetRow(d?.body.product_id||original.product_id,d?.body||bodyFor(original));if(action==='cost'||action==='history')openDrawer(original);if(action==='website')openCellEditor(tr,'website');if(action==='remove'||action==='cancel')cancelRow(tr);if(action==='refresh'){const draft=draftFor(original);await preview(draft);if(tr.isConnected)updateRow(tr,draft);if(!draft.error&&original.saved)await commitRow(tr)}if(action==='retry'){d.error='';await commitRow(tr,true)}});
+ popup.addEventListener('click',async e=>{const action=e.target.closest('[data-action]')?.dataset.action;if(!action)return;closeCellEditor();if(action==='latest'){await discardRejectedEdit(d);return}if(action==='size')addSheetRow(d?.body.product_id||original.product_id,d?.body||bodyFor(original));if(action==='cost'||action==='history')openDrawer(original);if(action==='website')openCellEditor(tr,'website');if(action==='remove'||action==='cancel')cancelRow(tr);if(action==='refresh'){const draft=draftFor(original);await preview(draft);if(tr.isConnected)updateRow(tr,draft);if(!draft.error&&original.saved)await commitRow(tr)}if(action==='retry'){d.error='';await commitRow(tr,true)}});
  popup.addEventListener('keydown',e=>{const items=$$('button',popup),i=items.indexOf(document.activeElement);if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();items[(i+(e.key==='ArrowDown'?1:-1)+items.length)%items.length]?.focus()}});anchorEditor(popup,$('[data-actions]',tr));$('button',popup).focus();
 }
 function matchingSetups(b){const p=data.products.find(p=>num(p.id)===num(b.product_id))||{product_category:b.manual_category,product_name:b.manual_name};const category=categoryNames(p.product_category).map(v=>v.toLowerCase()),name=String(p.product_name||'').trim().toLowerCase();return data.setups.filter(s=>String(s.size_conversion_id)===String(b.size_conversion_id)&&(s.scope_type==='default'||s.scope_type==='category'&&category.includes(categoryText(s.scope_label).toLowerCase())||s.scope_type==='product'&&((num(s.scope_reference)>0&&[String(b.product_id),String(p.woo_product_id)].includes(String(s.scope_reference)))||(name!==''&&String(s.scope_label||'').trim().toLowerCase()===name))))}
@@ -412,14 +457,27 @@ function openCellEditor(tr,kind){
  popup.addEventListener('submit',async e=>{e.preventDefault();if(source.busy)return;const d={...source,row:{...source.row},body:{...source.body,website_key:popup.elements.website_key.value,website_confirmed:popup.elements.website_confirmed.checked,website_origin:!!popup.elements.website_key.value},revision:0,error:''};if(d.body.website_key&&!d.body.website_confirmed){$('[data-pop-error]',popup).textContent='Confirm the exact website product and size.';return}const button=$('[type="submit"]',popup);button.disabled=true;clearTimeout(source.timer);await preview(d);if(cellEditor!==popup){queueSave(tr,source);return}if(d.previewError){$('[data-pop-error]',popup).textContent=d.previewError;button.disabled=false;queueSave(tr,source);return}drafts.set(tr.dataset.row,d);updateRow(tr,d);closeCellEditor();if(original.saved)await commitRow(tr)});
  anchorEditor(popup,$('[data-website]',tr));themeSelects(popup);($('.portal-custom-select-trigger',popup)||$('select',popup)).focus();
 }
-async function loadPricing(){
+async function loadPricing(latest){
  packagingOptionsCache.clear();
  const requestedSheetRevisions=new Map([...localRows].map(([k,r])=>[k,r.sheet_revision]));
- try{data=await request('bootstrap');
+ try{data=latest||await request('bootstrap');
   // Retired server drafts must not linger as duplicate supplier rows. Never discard pending edits.
   const activeSheetKeys=new Set((data.sheet_entries||[]).map(entry=>entry.row_key));
   for(const [k,r] of localRows){const d=drafts.get(k),clean=!d||(!d.busy&&!d.inflight&&!d.pending&&priceSignature(d.body)===d.ack);if(r.sheet_revision>0&&requestedSheetRevisions.get(k)===r.sheet_revision&&!activeSheetKeys.has(r.sheet_key)&&clean){clearTimeout(d?.timer);drafts.delete(k);localRows.delete(k);selectedPackagingRows.delete(k);}}
-  for(const entry of data.sheet_entries||[]){let k=[...localRows.keys()].find(k=>localRows.get(k).sheet_key===entry.row_key)||entry.row_key;const r={...entry.row,client_key:k,sheet_key:entry.row_key,sheet_revision:entry.revision,sheet_body:entry.body,sheet_note:entry.note};const liveDraft=drafts.get(k);if(!liveDraft){localRows.set(k,r);}else if(!liveDraft.busy&&!liveDraft.inflight&&priceSignature(liveDraft.body)===liveDraft.ack){liveDraft.serverRevision=entry.revision;liveDraft.original=r;liveDraft.row={...r};liveDraft.body={...entry.body};liveDraft.ack=priceSignature(entry.body);localRows.set(k,r);}data.rows=data.rows.filter(row=>!(r.id&&num(row.id)===num(r.id))&&!(entry.body.website_key&&row.website_key===entry.body.website_key)&&!(!row.saved&&!row.website_key&&num(r.product_id)>0&&num(row.product_id)===num(r.product_id)&&(row.size_conversion_id==null||String(row.size_conversion_id)===String(r.size_conversion_id))))}
+  const draftKeys=new Map([...drafts].map(([k,d])=>[d.sheetKey,k]));
+  for(const entry of data.sheet_entries||[]){
+   const k=draftKeys.get(entry.row_key)||[...localRows.keys()].find(k=>localRows.get(k).sheet_key===entry.row_key)||entry.row_key;
+   const r={...entry.row,client_key:k,sheet_key:entry.row_key,sheet_revision:entry.revision,sheet_body:entry.body,sheet_note:entry.note};
+   const liveDraft=drafts.get(k);
+   if(liveDraft&&!hasPendingEdit(liveDraft)){
+    liveDraft.serverRevision=entry.revision;liveDraft.original=r;liveDraft.row={...r};
+    liveDraft.body={...entry.body};liveDraft.ack=priceSignature(entry.body);
+   }
+   localRows.set(k,liveDraft?.original||r);
+   data.rows=data.rows.filter(row=>key(row)!==k&&!(r.id&&num(row.id)===num(r.id))&&
+    !(entry.body.website_key&&row.website_key===entry.body.website_key)&&
+    !(!row.saved&&!row.website_key&&num(r.product_id)>0&&num(row.product_id)===num(r.product_id)&&(row.size_conversion_id==null||String(row.size_conversion_id)===String(r.size_conversion_id))));
+  }
   if(!loadPricing.recovered){loadPricing.recovered=true;try{for(const storedKey of Object.keys(localStorage)){if(!storedKey.startsWith(pendingPrefix))continue;const stored=JSON.parse(localStorage.getItem(storedKey));if(!stored?.sheetKey||!stored.body)continue;const k=[...localRows.keys()].find(k=>localRows.get(k).sheet_key===stored.sheetKey)||key(stored.original),r={...stored.original,client_key:k,sheet_key:stored.sheetKey};const persisted=localRows.get(k)||data.rows.find(row=>key(row)===k);
    // Older clients retained untouched catalogue rows when an editor was opened.
    const serverBody=persisted&&bodyFor(persisted);
@@ -430,7 +488,8 @@ async function loadPricing(){
   const f=$('[data-rp-filters]');for(const n of ['category','supplier']){const selected=f.elements[n].value,values=allRows().flatMap(r=>n==='category'?categoryNames((drafts.get(key(r))?.row||r).category):[r.supplier]).filter(Boolean);f.elements[n].innerHTML='<option value="">All '+(n==='category'?'categories':'suppliers')+'</option>'+[...new Set(values)].sort().map(v=>'<option>'+esc(v)+'</option>').join('');f.elements[n].value=selected}
  const selected=f.elements.size.value;f.elements.size.innerHTML='<option value="">All sizes</option>'+options(data.sizes,s=>s.id,s=>s.label);f.elements.size.value=selected;renderPricing();drafts.forEach(d=>queueSave(rowElement(key(d.original)),d));
  if(!loadPricing.matchingOpened&&new URLSearchParams(location.search).get('matching')==='1'){loadPricing.matchingOpened=true;openCostLink();}
- }catch(x){toast(x.message,true)}
+  return true;
+ }catch(x){toast(x.message,true);return false}
 }
 const tiles=entries=>entries.map(([label,value])=>'<div class="rp4-cost-tile"><span class="rp4-cost-tile-label">'+esc(label)+'</span><strong class="rp4-cost-tile-value">'+esc(value)+'</strong></div>').join('');
 function fillDrawer(){

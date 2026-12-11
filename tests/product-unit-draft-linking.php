@@ -94,6 +94,9 @@ $legacy=rpm_save($pdo,$legacyBody,$settings);
 $in=['product_id'=>$legacyPid,'website_product_id'=>889012];
 $plan=rpl_preview($pdo,$in,$settings);
 near($plan['rows'][0]['working_price'],125,'Legacy approved price takes precedence over website retail');
+// Updating a different linked catalogue item while this preview is open is safe.
+$pdo->prepare('UPDATE cw_product_snapshots SET active_price_inc_vat=active_price_inc_vat+10 WHERE product_id=?')->execute([$beeParent]);
+check(rpl_preview($pdo,$in,$settings)['token']===$plan['token'],'An unrelated website price invalidated this product preview');
 rpl_save($pdo,$in+['confirmed'=>true,'token'=>$plan['token']],$settings);
 $s=rpm_sources($pdo);$rows=rpd_website_rows(rpm_rows($pdo,$s,$settings),$s,$settings);
 $found=array_values(array_filter($rows,fn($r)=>($r['website_key']??'')==='889012:0'));

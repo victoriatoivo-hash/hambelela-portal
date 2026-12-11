@@ -2,9 +2,9 @@
 import ftplib, hashlib, io, json, os, subprocess, sys, zipfile, ssl, socket, re
 from pathlib import Path
 
-BASELINE = '2e32acc4'
+BASELINE = '52976494'
 BASELINES = {}
-FILES = ['assets/js/retail-pricing.js']
+FILES = ['shared/cost-workbook-cost-linking.php','assets/js/retail-pricing.js']
 NEW_FILES = []
 DEPENDENCIES = ['apps/cost-manager/retail-pricing-api.php','shared/cost-workbook-pricing-autosave.php']
 DEPENDENCY_HASHES = {}

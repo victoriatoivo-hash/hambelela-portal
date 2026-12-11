@@ -1,8 +1,7 @@
-name: Correct pricing reload warnings
-# Validate matching responses before rendering a preview or confirming success.
+name: Verify and release supplier matching
 on:
   push:
-    branches: [codex/pricing-reload-warning]
+    branches: [codex/pricing-match-isolation]
     paths: [.github/workflows/supplier-variation-link.yml]
 permissions:
   contents: read
@@ -32,7 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Test isolated variation matching and existing matching
+      - name: Test supplier matching, conflicts and pricing autosave
         env:
           CW_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=cw_supplier_test
           CW_TEST_USER: root
