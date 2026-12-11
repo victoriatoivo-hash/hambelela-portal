@@ -2478,12 +2478,13 @@
     if (state.sort === 'name') visible.sort((a,b) => String(a.item_name || '').localeCompare(String(b.item_name || '')));
     if (state.sort === 'oldest') visible.sort((a,b) => String(a.date_loaded || '').localeCompare(String(b.date_loaded || '')));
     if (state.sort === 'newest') visible.sort((a,b) => String(b.date_loaded || '').localeCompare(String(a.date_loaded || '')));
-    // Search and totals use the full matching set; only expensive row controls
-    // are paged. Never build hundreds of date pickers/menus behind an upload.
-    const pages = Math.max(1, Math.ceil(visible.length / state.pageSize));
+    // Keep a month's packing list together as new batches arrive. The larger
+    // year and all-date views still page their editable controls.
+    const wholeMonth = /^\d{4}-\d{2}$/.test(state.date);
+    const pages = wholeMonth ? 1 : Math.max(1, Math.ceil(visible.length / state.pageSize));
     state.page = Math.min(Math.max(1, state.page), pages);
-    const pageRows = visible.slice((state.page - 1) * state.pageSize, state.page * state.pageSize);
-    renderPagination(visible.length, pages);
+    const pageRows = wholeMonth ? visible : visible.slice((state.page - 1) * state.pageSize, state.page * state.pageSize);
+    renderPagination(visible.length, pages, wholeMonth);
     const knownIds = new Set(tasks.map((task) => String(task.id)));
     [...selected].forEach((id) => { if (!knownIds.has(id)) selected.delete(id); });
     if (!visible.length) {
@@ -2560,7 +2561,7 @@
     setInvoiceStep('upload');
   }
 
-  function renderPagination(total, pages) {
+  function renderPagination(total, pages, wholeMonth) {
     let nav = document.querySelector('[data-packing-pagination]');
     if (!nav) {
       nav = document.createElement('nav');
@@ -2568,6 +2569,10 @@
       nav.className = 'packing-pagination';
       nav.setAttribute('aria-label', 'Packing item pages');
       body.closest('#packingListViewport').after(nav);
+    }
+    if (wholeMonth) {
+      nav.textContent = `Showing all ${total} matching packing item${total === 1 ? '' : 's'} this month`;
+      return;
     }
     const first = total ? (state.page - 1) * state.pageSize + 1 : 0;
     const last = Math.min(state.page * state.pageSize, total);

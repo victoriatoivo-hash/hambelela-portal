@@ -3,7 +3,6 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 const source=fs.readFileSync('assets/js/packing-list.js','utf8');
 const slice=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)+a.length));
-const plain=value=>JSON.parse(JSON.stringify(value));
 const ctx=vm.createContext({normalize:v=>String(v||'').toLowerCase(),packingStatusIsCompleted:v=>v==='done',state:{date:'2026-11',search:'',page:1,pageSize:25},currentMonth:'2026-11',currentUser:{role_key:'owner_admin'},statuses:[],priorities:[],labelText:(_,v)=>v});
 vm.runInContext(slice('  function parsePackUnit','  function setInvoiceStep')+slice('  function workloadQuantity','  function renderPackerWorkloadCards')+slice('  function visibleTasks()','  function groupKey('),ctx);
 ctx.packers=[{id:1,full_name:'A',role_key:'packer'},{id:2,full_name:'B',role_key:'packer'}];
@@ -18,13 +17,27 @@ assert.equal(totals.reduce((n,p)=>n+p.remaining.weight,0),35000);
 ctx.state.date='';assert.equal(ctx.visibleTasks().length,499);
 ctx.state.search='Product 498';assert.equal(ctx.visibleTasks().length,1);
 ctx.state.search='';ctx.state.date='2026-11';
-// Exercise the actual board renderer: bounded controls, unbounded matching totals.
+// Exercise month rendering before and after importing a batch.
 Object.assign(ctx,{packingInteracting:()=>false,hasRenderedOnce:false,clearTimeout:()=>{},packingRenderTimer:null,packingMobileViewport:{matches:false},body:{innerHTML:''},renderPagination:(total,pages)=>{ctx.pagination=[total,pages];},tasks:ctx.tasks,selected:new Set(),renderGroupV2:(_,rs)=>{ctx.rendered.push(...rs);return '<table></table>';},groupKey:r=>r.date_loaded.slice(0,7),renderMobileCards:rs=>{ctx.mobileRows=rs;},setCount:()=>{},updateMetrics:rs=>{ctx.metricRows=rs;},updateFilterBadge:()=>{},updateSelection:()=>{},window:{},renderCustomHeaders:()=>{},initialisePackingEditableCells:()=>{},animateBoardRows:()=>{},previousTaskIds:new Set(),rendered:[]});
 vm.runInContext(slice('  function render()','  function clearPackingUploadDraft()'),ctx);
-ctx.render();assert.equal(ctx.rendered.length,25);assert.equal(ctx.metricRows.length,53);assert.deepEqual(plain(ctx.pagination),[53,3]);
-ctx.state.page=3;ctx.rendered=[];ctx.render();assert.equal(ctx.rendered.length,3);assert.equal(ctx.metricRows.length,53);
-ctx.state.search='Product 498';ctx.state.date='';ctx.rendered=[];ctx.render();assert.equal(ctx.state.page,1);assert.equal(ctx.rendered[0].id,498);
-ctx.state.search='';ctx.state.date='';ctx.rendered=[];ctx.render();assert.equal(ctx.rendered.length,25);assert.equal(ctx.metricRows.length,499);
+const history = ctx.tasks;
+const flowers = {...history[51],item_name:'Hibiscus Flowers',packer_notes:'Whole dried flowers',quantity_planned:'100g(3)'};
+const powder = {...history[52],item_name:'Hibiscus Powder',quantity_planned:'50g(2)'};
+ctx.tasks = [powder, flowers];
+ctx.render();
+ctx.tasks = [...history.slice(0,51), powder, flowers, ...history.slice(53)];
+ctx.rendered = [];
+ctx.render();
+assert.equal(ctx.rendered.length,53);
+assert.equal(ctx.metricRows.length,53);
+assert.equal(ctx.rendered[52],flowers);
+assert.equal(ctx.mobileRows[52],flowers);
+assert.equal(ctx.rendered[51],powder);
+assert.equal(ctx.pagination[1],1);
+ctx.state.search='Product 498';ctx.state.date='';ctx.rendered=[];ctx.render();assert.equal(ctx.rendered[0].id,498);
+ctx.state.search='';ctx.rendered=[];ctx.render();assert.equal(ctx.rendered.length,25);assert.equal(ctx.metricRows.length,499);
+ctx.state.page=3;ctx.rendered=[];ctx.render();assert.equal(ctx.rendered[0].id,50);
+ctx.state.date='2026-11';ctx.rendered=[];ctx.render();assert.equal(ctx.state.page,1);assert.equal(ctx.rendered.length,53);
 // Exercise the real change handler: blur must not replace the next click target.
 let changed;
 ctx.document={addEventListener:(_,fn)=>{changed=fn;}};
@@ -41,4 +54,4 @@ await changed({target:{closest:selector=>selector==='[data-draft-field]'?{tagNam
 assert.match(source,/state\.search = ''; state\.date = currentMonth/);
 assert.match(source,/All dates — historical totals/);
 assert.match(source,/Boolean\(invoiceModal && !invoiceModal.hidden\)/);
-console.log('PASS 499-row history: monthly totals, separate kg/L/units, full-dataset search and totals, 25-row rendering, page clamp, manual/invoice blur preserves controls, month reset and upload refresh guard');
+console.log('PASS 499-row history: monthly totals, separate kg/L/units, full-dataset search and totals, complete months after imports, paged all-date history, manual/invoice blur preserves controls, month reset and upload refresh guard');

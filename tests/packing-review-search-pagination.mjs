@@ -24,7 +24,7 @@ assert.equal(context.visibleTasks().length,289);
 context.state.search='';context.state.website='needs_update';
 assert.ok(context.visibleTasks().every(row=>row.packing_status==='done'&&!row.packing_website_confirmed));
 assert.match(source,/pageSize: 25/);
-assert.match(source,/const pageRows = visible\.slice\(/);
+assert.match(source,/const pageRows = wholeMonth \? visible : visible\.slice\(/);
 assert.match(source,/const groups = pageRows\.reduce/);
 assert.match(source,/renderMobileCards\(pageRows\)/);
 assert.match(toolbar,/if \(type !== 'packing'\) searchTimer/);
