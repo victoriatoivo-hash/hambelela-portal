@@ -1,8 +1,8 @@
-name: Supplier unit draft linking correction
+name: Pricing worksheet autosave correction
 # Validate matching responses before rendering a preview or confirming success.
 on:
   push:
-    branches: [codex/supplier-variation-link]
+    branches: [codex/pricing-pending-save-fix]
     paths: [.github/workflows/supplier-variation-link.yml]
 permissions:
   contents: read
@@ -42,6 +42,8 @@ jobs:
           node --check assets/js/retail-pricing.js
           npm install --prefix /tmp/supplier-link-test jsdom@26
           NODE_PATH=/tmp/supplier-link-test/node_modules node tests/product-cost-linking-ui.cjs
+          NODE_PATH=/tmp/supplier-link-test/node_modules node tests/product-pricing-ui.cjs
+          NODE_PATH=/tmp/supplier-link-test/node_modules node tests/product-simple-defaults-ui.cjs
       - name: Deploy tested isolated files with targeted backup
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}

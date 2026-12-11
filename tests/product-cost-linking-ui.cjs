@@ -29,6 +29,13 @@ w.eval(fs.readFileSync('assets/js/retail-pricing.js','utf8'));
 const one=s=>{const e=d.querySelector(s);assert.ok(e,'Missing '+s);return e;},click=s=>one(s).click(),flush=async()=>{for(let i=0;i<6;i++)await new Promise(r=>setImmediate(r));},change=(s,v)=>{one(s).value=v;one(s).dispatchEvent(new w.Event('change',{bubbles:true}));},submit=()=>one('.rp-cost-link-dialog').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
 (async()=>{
 await flush();assert.match(one('[data-rp-matching]').textContent,/1 website \/ 1 supplier/);assert.match(one('[data-cost-flags]').textContent,/Website Linked.*Supplier Cost Missing.*Packaging Missing/);
+// Viewing and cancelling an editor on a discovered row is not a pricing edit.
+click('[data-website]');
+click('.pp-cell-popover [data-pop-close]');
+const leaving=new w.Event('beforeunload',{cancelable:true});
+w.dispatchEvent(leaving);
+assert.equal(leaving.defaultPrevented,false,'Viewing a catalogue row must not create pending changes');
+assert.equal(w.localStorage.length,0,'No phantom draft should survive a reload');
 click('[data-link-supplier]');assert.equal(one('[name="website_product_id"]').value,'100');assert.equal(one('[name="product_id"]').value,'','Suggestion never auto-selects');assert.ok(one('.rp-cost-link-dialog [type="submit"]').disabled);
 await flush();assert.equal(d.querySelectorAll('.rp-cost-link-dialog .portal-custom-select-trigger').length,3,'All three selects use shared searchable controls');assert.equal(d.querySelector('[name="website_search"]'),null,'No separate legacy search input');
 async function searchDropdown(name,query){one('[name="'+name+'"]').nextElementSibling.querySelector('button').click();await flush();const search=one('.portal-select-popup [data-cost-select-search]');search.value=query;search.dispatchEvent(new w.Event('input',{bubbles:true}));await flush();return [...d.querySelectorAll('.portal-select-popup [role="option"]')].filter(o=>!o.hidden&&!o.disabled);}

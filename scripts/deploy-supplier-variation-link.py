@@ -2,7 +2,7 @@
 import ftplib, hashlib, io, json, os, subprocess, sys, zipfile, ssl, socket, re
 from pathlib import Path
 
-BASELINE = 'eb852a96cd5ba9b051a67384e64081870d2eb666'
+BASELINE = '1638b5172d61a6b370351fb0603c889ca5e571ea'
 BASELINES = {}
 FILES = ['assets/js/retail-pricing.js']
 NEW_FILES = []
