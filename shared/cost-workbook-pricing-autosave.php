@@ -65,7 +65,7 @@ function rps_save(PDO $pdo,array $input,array $settings):array {
         if($ready&&empty($input['archive'])){
             $financial=$body;$financial['request_id']='sheet-'.$mutation;
             if(!empty($body['website_origin']))$financial['manual_name']=''; // Website display name remains in the sheet; financial identity is the confirmed supplier product.
-            try{$saved=rpm_save($pdo,$financial,$settings);$body['id']=$saved['id'];$body['version']=$saved['version']??$body['version'];$row['id']=$body['id'];$row['version']=$body['version'];$row['saved']=true;$state='priced';$note='';}
+            try{$saved=rpm_save($pdo,$financial,$settings,$sources);$body['id']=$saved['id'];$body['version']=$saved['version']??$body['version'];$row['id']=$body['id'];$row['version']=$body['version'];$row['saved']=true;$state='priced';$note='';}
             catch(DomainException $e){$note='Draft saved; pricing update needs review: '.$e->getMessage();}
         }
         $revision=(int)($existing['revision']??0)+1;$result=['ok'=>true,'row_key'=>$key,'revision'=>$revision,'state'=>$state,'body'=>$body,'row'=>$row,'note'=>$note,'archived'=>!empty($input['archive'])];

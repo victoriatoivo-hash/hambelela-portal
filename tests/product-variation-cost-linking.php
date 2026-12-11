@@ -41,3 +41,10 @@ $catalog=rpm_sources($pdo);check(empty($catalog['unlinked'][$shapeParent])&&!emp
 foreach($catalog['website'] as $site)if((int)$site['product_id']===$shapeParent){$p=rpd_match($site,$catalog);check((int)$site['variation_id']===104?$p===null:(int)$p['id']===$shapeProducts[(int)$site['variation_id']],'Other shapes remain matched after oval removal');}
 $pl=rpl_preview($pdo,$oval,$settings);rpl_save($pdo,$oval+['token'=>$pl['token'],'confirmed'=>true],$settings);
 echo "Variation linking: independent shapes, selected preview, scope token, no duplicates, prices/history preserved, scoped removal/relink and stale autosave PASS\n";
+
+// The sheet uses indexed candidates while row previews also support a plain source snapshot.
+$catalog=rpm_sources($pdo);
+$index=rpd_match_index($catalog['products']);
+foreach($catalog['website'] as $site){
+    check(rpd_match($site,$catalog,$index)===rpd_match($site,$catalog),'Indexed discovery selected a different supplier');
+}

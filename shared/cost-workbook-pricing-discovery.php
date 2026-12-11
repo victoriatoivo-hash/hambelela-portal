@@ -2,12 +2,27 @@
 declare(strict_types=1);
 
 // Website identities and supplier-cost identities are intentionally independent.
-function rpd_match(array $site,array $sources):?array {
-    $explicit=[];foreach($sources['products'] as $p)if(!empty($p['woo_product_id'])&&(int)$p['woo_product_id']===(int)$site['product_id']&&(empty($p['woo_variation_id'])||(int)$p['woo_variation_id']===(int)$site['variation_id']))$explicit[]=$p;
+function rpd_match_index(array $products):array {
+    $index=['parent'=>[],'sku'=>[]];
+    foreach($products as $p){
+        if(!empty($p['woo_product_id'])){
+            $index['parent'][(int)$p['woo_product_id']][]=$p;
+        }else{
+            $codes=array_filter(array_merge([$p['woo_sku']??'',$p['short_code']??''],$p['supplier_codes']??[]));
+            foreach($codes as $code)$index['sku'][strtolower((string)$code)][$p['id']]=$p;
+        }
+    }
+    return $index;
+}
+function rpd_match(array $site,array $sources,?array $index=null):?array {
+    $parent=(int)$site['product_id'];$sku=trim((string)($site['sku']??''));
+    $explicitCandidates=$index!==null&&$parent?($index['parent'][$parent]??[]):$sources['products'];
+    $skuCandidates=$index!==null&&$parent?($index['sku'][strtolower($sku)]??[]):$sources['products'];
+    $explicit=[];foreach($explicitCandidates as $p)if(!empty($p['woo_product_id'])&&(int)$p['woo_product_id']===(int)$site['product_id']&&(empty($p['woo_variation_id'])||(int)$p['woo_variation_id']===(int)$site['variation_id']))$explicit[]=$p;
     if($explicit)return count($explicit)===1?$explicit[0]:null;
     if(!empty($sources['unlinked'][(int)$site['product_id']])||!empty($sources['unlinked_variations'][$site['product_id'].':'.$site['variation_id']]))return null;
-    $matches=[];$sku=trim((string)($site['sku']??''));
-    foreach($sources['products'] as $p){
+    $matches=[];
+    foreach($skuCandidates as $p){
         // An explicit identity must never leak to a sibling via a shared supplier SKU.
         if(!empty($p['woo_product_id']))continue;
         $exactVariation=!empty($p['woo_variation_id'])&&(int)$p['woo_variation_id']===(int)$site['variation_id']&&(int)($p['woo_product_id']??0)===(int)$site['product_id'];
@@ -21,10 +36,12 @@ function rpd_match(array $site,array $sources):?array {
     return $p;
 }
 function rpd_website_rows(array $rows,array $sources,array $settings):array {
+    $index=rpd_match_index($sources['products']);
+    $sites=[];
     $covered=[];foreach($rows as $r)if(!empty($r['website_key']))$covered[$r['website_key']]=true;
     foreach($sources['website'] as $site){
-        $key=$site['product_id'].':'.$site['variation_id'];if(isset($covered[$key]))continue;
-        $p=rpd_match($site,$sources);$sid=$p&&in_array($p['costing_basis'],['count','ready_made'],true)?0:rpm_site_size($site,$p?rpm_sizes($sources,$p):$sources['sizes']);$size=rpm_find($sources['sizes'],'id',$sid??'');
+        $key=$site['product_id'].':'.$site['variation_id'];$sites[$key]??=$site;if(isset($covered[$key]))continue;
+        $p=rpd_match($site,$sources,$index);$sid=$p&&in_array($p['costing_basis'],['count','ready_made'],true)?0:rpm_site_size($site,$p?rpm_sizes($sources,$p):$sources['sizes']);$size=rpm_find($sources['sizes'],'id',$sid??'');
         if($sid===null&&(($p&&in_array($p['costing_basis'],['count','ready_made'],true))||(!$p&&($site['product_type']??'')==='simple')))$sid=0;
         $b=['website_origin'=>true,'product_id'=>$p['id']??0,'size_conversion_id'=>$sid,'website_key'=>$key,'website_confirmed'=>true,'selling_price_inc_vat'=>$site['active_price_inc_vat']??'',
             'manual_name'=>$p?'':$site['product_name'],'manual_code'=>$p?'':($site['sku']??''),'manual_category'=>$p?'':($site['category']??''),'manual_basis'=>$size['measurement_type']??'count',
@@ -34,7 +51,14 @@ function rpd_website_rows(array $rows,array $sources,array $settings):array {
         if(!$size&&$sid!==0)$r['size_label']=trim((string)($site['variation_name']??''))?:'Select Size';
         $rows[]=$r;$covered[$key]=true;
     }
-    foreach($rows as &$row){if(empty($row['website_key']))continue;foreach($sources['website'] as $site)if($site['product_id'].':'.$site['variation_id']===$row['website_key']){$p=rpm_find($sources['products'],'id',$row['product_id']??0);if($p&&(int)($p['woo_product_id']??0)===(int)$site['product_id']){$row['product_name']=$site['product_name'];$row['website_origin']=true;}break;}}unset($row);
+    $products=array_column($sources['products'],null,'id');
+    foreach($rows as &$row){
+        $site=$sites[$row['website_key']??'']??null;
+        $p=$products[$row['product_id']??0]??null;
+        if($site&&$p&&(int)($p['woo_product_id']??0)===(int)$site['product_id']){
+            $row['product_name']=$site['product_name'];$row['website_origin']=true;
+        }
+    }unset($row);
     return $rows;
 }
 function rpd_merge(array $rows,array $entries):array {

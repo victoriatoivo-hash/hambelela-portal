@@ -70,14 +70,15 @@ function rpl_unit_draft_body(array $source,array $target,array $site,int $pid,in
     }
     return array_merge($body,['product_id'=>$pid,'size_conversion_id'=>$source['size_conversion_id'],'website_key'=>$site['product_id'].':'.$site['variation_id'],'website_confirmed'=>true,'website_origin'=>true,'manual_name'=>'','source_token'=>'']);
 }
-function rpl_preview(PDO $pdo,array $input,array $settings): array {
-    $pid=(int)($input['product_id']??0);$parent=(int)($input['website_product_id']??0);$variation=rpl_variation($input);$s=rpm_sources($pdo);$p=rpm_find($s['products'],'id',$pid);
+function rpl_preview(PDO $pdo,array $input,array $settings,?array $sources=null): array {
+    $pid=(int)($input['product_id']??0);$parent=(int)($input['website_product_id']??0);$variation=rpl_variation($input);$s=$sources??rpm_sources($pdo);$p=rpm_find($s['products'],'id',$pid);
     if(!$p||!$p['landed_cost_id'])throw new DomainException('Choose a supplier product with an approved cost source.');
     $sites=array_values(array_filter($s['website'],function($w)use($parent,$variation){return rpl_in_scope($parent,$variation,(int)$w['product_id'],(int)$w['variation_id']);}));
     if(!$parent||!$sites)throw new DomainException('Choose a product from the latest website catalogue.');
     if(!empty($p['woo_product_id']) && ((int)$p['woo_product_id']!==$parent || (int)($p['woo_variation_id']??0)!==$variation))throw new DomainException('This supplier product already has a different website identity. Remove its current link before changing the linked variation or scope.');
     foreach($s['products'] as $other)if((int)$other['id']!==$pid && (int)($other['woo_product_id']??0)===$parent && (!$variation || empty($other['woo_variation_id']) || (int)$other['woo_variation_id']===$variation))throw new DomainException('The selected website variation or product already uses another supplier cost. Review its existing link first.');
-    $prices=$pdo->query('SELECT * FROM cw_retail_prices WHERE active=1 ORDER BY id')->fetchAll();$relevantPrices=[];$approvedUnit=[];$approvedId=0;
+    $q=$pdo->prepare('SELECT * FROM cw_retail_prices WHERE active=1 AND (product_id=? OR woo_product_id=?) ORDER BY id');
+    $q->execute([$pid,$parent]);$prices=$q->fetchAll();$relevantPrices=[];$approvedUnit=[];$approvedId=0;
     $singleUnit=count($sites)===1&&in_array($p['costing_basis'],['count','ready_made'],true)
         &&($variation>0||($sites[0]['product_type']??'')==='simple');
     foreach($prices as $price){
@@ -133,7 +134,7 @@ function rpl_preview(PDO $pdo,array $input,array $settings): array {
         $unitMoves[$id]=rpl_unit_draft_body($approvedUnit,$b,$sites[0],$pid,$approvedId);
     }
     $rows=[];$savedRows=[];
-    foreach(rpm_rows($pdo,$s,$settings) as $saved){
+    foreach(rpm_saved_rows($pdo,$s,$settings,$parent,$variation) as $saved){
         if(empty($saved['saved'])||empty($saved['website_key']))continue;
         [$savedParent,$savedVariation]=explode(':',$saved['website_key']);
         if(rpl_in_scope($parent,$variation,(int)$savedParent,(int)$savedVariation))$savedRows[$saved['website_key']]=$saved;
@@ -205,11 +206,12 @@ function rpl_save(PDO $pdo,array $input,array $settings): array {
     try{
         $pdo->query("SELECT setting_value FROM cw_settings WHERE setting_key='retail_low_margin_threshold' FOR UPDATE")->fetch();
         $q=$pdo->prepare('SELECT * FROM cw_cost_products WHERE id=? FOR UPDATE');$q->execute([(int)($input['product_id']??0)]);$before=$q->fetch();
-        $plan=rpl_preview($pdo,$input,$settings);
+        $sites=rpm_sources($pdo);
+        $plan=rpl_preview($pdo,$input,$settings,$sites);
         if(!hash_equals($plan['token'],(string)($input['token']??'')))throw new DomainException('The catalogue, pricing or cost source changed. Preview the match again before confirming.');
         $pid=$plan['product_id'];$parent=$plan['website_product_id'];
         $pdo->prepare('UPDATE cw_cost_products SET woo_product_id=?,woo_variation_id=? WHERE id=?')->execute([$parent,$plan['website_variation_id'],$pid]);
-        $sites=rpm_sources($pdo);$actor=rp_user();
+        $actor=rp_user();
         if($plan['approved_price_id']){
             $priceId=$plan['approved_price_id'];
             $link=$pdo->prepare('UPDATE cw_retail_prices SET woo_product_id=?,woo_variation_id=?,updated_by=?,updated_by_name=? WHERE id=? AND active=1 AND COALESCE(woo_product_id,0)=0');

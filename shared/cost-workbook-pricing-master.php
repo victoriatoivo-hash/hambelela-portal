@@ -9,7 +9,13 @@ function rpm_sources(PDO $pdo):array {
     $today=rpm_today();
     $q=$pdo->prepare("SELECT p.*,c.id landed_cost_id,c.landed_cost_per_base,c.supplier_cost_per_base,c.transport_cost_per_base,c.cost_date,c.status_key landed_status,s.supplier_name,s.id source_id FROM cw_cost_products p LEFT JOIN cw_landed_product_costs c ON c.id=(SELECT c2.id FROM cw_landed_product_costs c2 JOIN cw_cost_product_sources s2 ON s2.id=c2.product_source_id LEFT JOIN cw_supplier_invoice_lines l ON l.id=s2.supplier_invoice_line_id LEFT JOIN cw_supplier_invoices i ON i.id=l.supplier_invoice_id WHERE c2.product_id=p.id AND s2.active=1 AND (l.id IS NULL OR (l.active=1 AND i.approval_status='approved')) AND c2.id=(SELECT x.id FROM cw_landed_product_costs x WHERE x.product_source_id=c2.product_source_id ORDER BY x.calculation_version DESC,x.id DESC LIMIT 1) AND c2.cost_date<=? ORDER BY c2.cost_date DESC,c2.id DESC LIMIT 1) LEFT JOIN cw_cost_product_sources s ON s.id=c.product_source_id WHERE p.active=1 ORDER BY p.product_name");$q->execute([$today]);$products=$q->fetchAll();
     $references=$pdo->query("SELECT s.product_id,s.manual_reference,l.supplier_sku FROM cw_cost_product_sources s LEFT JOIN cw_supplier_invoice_lines l ON l.id=s.supplier_invoice_line_id WHERE s.active=1")->fetchAll();
-    foreach($products as &$product){$product['supplier_codes']=array_values(array_filter(array_column(array_filter($references,function($r)use($product){return (int)$r['product_id']===(int)$product['id'];}),'supplier_sku')));$product['supplier_references']=implode(' ',array_map(function($r){return trim(($r['manual_reference']??'').' '.($r['supplier_sku']??''));},array_filter($references,function($r)use($product){return (int)$r['product_id']===(int)$product['id'];})));}unset($product);
+    $byProduct=[];
+    foreach($references as $reference)$byProduct[(int)$reference['product_id']][]=$reference;
+    foreach($products as &$product){
+        $refs=$byProduct[(int)$product['id']]??[];
+        $product['supplier_codes']=array_values(array_filter(array_column($refs,'supplier_sku')));
+        $product['supplier_references']=implode(' ',array_map(fn($r)=>trim(($r['manual_reference']??'').' '.($r['supplier_sku']??'')),$refs));
+    }unset($product);
     $sizes=$pdo->query('SELECT * FROM cw_size_conversions WHERE active=1 ORDER BY measurement_type,base_value')->fetchAll();
     $materials=[];foreach($pdo->query('SELECT i.*,t.name packaging_type FROM cw_packaging_items i JOIN cw_packaging_types t ON t.id=i.packaging_type_id WHERE i.active=1 ORDER BY i.item_name')->fetchAll() as $item){$cost=cw_packaging_cost($pdo,(int)$item['id'],$today);$materials[]=array_merge($item,['cost_id'=>$cost['id']??null,'cost_ex_vat'=>$cost['landed_ex']??null,'cost_inc_vat'=>$cost['landed_inc']??null,'effective_date'=>$cost['effective_date']??null]);}
     $setups=cw_packaging_current_setups($pdo,$today);$batch=rp_latest_snapshot_id($pdo);$website=[];$lastSync=null;
@@ -118,15 +124,38 @@ function rpm_preview(array $sources,array $settings,array $b):array {
     if(in_array('Transport / Source Review',$issues,true)||in_array('Packaging Estimate',$issues,true))$extra['completion_status']='Needs Review';
     return $extra + ['product_id'=>(int)$p['id'],'product_name'=>$p['product_name'],'short_code'=>$p['short_code'],'category'=>$p['product_category'],'supplier'=>$p['supplier_name'],'basis'=>$p['costing_basis'],'base_unit'=>$p['base_unit'],'landed_cost_id'=>$p['landed_cost_id'],'cost_date'=>$p['cost_date'],'supplier_cost_per_base'=>$p['supplier_cost_per_base'],'transport_cost_per_base'=>$p['transport_cost_per_base'],'landed_cost_per_base'=>$p['landed_status']==='complete'?$p['landed_cost_per_base']:null,'size_conversion_id'=>$size['id']??null,'size_label'=>$size['label']??'Select Size','conversion_base_value'=>$size['base_value']??null,'packaging_setup_id'=>$setup['id']??0,'packaging_material_id'=>$packMode==='material'?(int)($b['packaging_material_id']??0):0,'packaging_material_cost_id'=>$material['cost_id']??null,'packaging_setup'=>$packLabel,'packaging_mode'=>$packMode,'packaging_manual_cost'=>$packMode==='manual'?$pack:null,'packaging_confirmed'=>in_array($packMode,['setup','material'],true)?$pack!==null:$confirmed,'packaging_cost_ex_vat'=>$pack,'packaging_cost_inc_vat'=>$packInc,'product_cost_per_unit'=>$contents,'total_cost_ex_vat'=>$total,'selling_price_inc_vat'=>$selling,'selling_price_ex_vat'=>$priceEx,'profit_per_unit'=>$profit,'markup_percent'=>$markup,'margin_percent'=>$margin,'vat_rate'=>$vat,'vat_treatment'=>$treatment,'website_key'=>$site?$site['product_id'].':'.$site['variation_id']:'','website_name'=>$site?trim($site['product_name'].' · '.$site['variation_name']):'Not linked to website','website_sku'=>$site['sku']??'','website_price_inc_vat'=>$webPrice,'website_stock_quantity'=>$stock,'website_sync_at'=>$site?$sync:null,'stock_cost'=>$stock!==null&&$total!==null?$stock*$total:null,'retail_value'=>$stock!==null&&$webPrice!==null?$stock*$webPrice:null,'projected_profit'=>$priceEx!==null&&$stock!==null&&$webPrice!==null&&$total!==null?$stock*($webPrice/(1+$vat/100)-$total):null,'source_token'=>$token,'issues'=>$issues,'pricing_status'=>$pricingStatus,'website_status'=>$websiteStatus,'status'=>$pricingStatus,'website_price_differs'=>$difference];
 }
-function rpm_rows(PDO $pdo,array $s,array $settings):array {
-    $q=$pdo->prepare('SELECT r.*,r.id pricing_id,v.selling_price_inc_vat,v.vat_rate,v.source_json,v.total_cost_ex_vat saved_cost FROM cw_retail_prices r JOIN cw_retail_price_versions v ON v.retail_price_id=r.id AND v.version_no=(SELECT v2.version_no FROM cw_retail_price_versions v2 WHERE v2.retail_price_id=r.id AND v2.effective_date<=? ORDER BY v2.effective_date DESC,v2.version_no DESC LIMIT 1) WHERE r.active=1');$q->execute([rpm_today()]);$prices=$q->fetchAll();$rows=[];$covered=[];
+function rpm_saved_rows(PDO $pdo,array $s,array $settings,int $parent=0,int $variation=0,?array &$covered=null):array {
+    $sql='SELECT r.*,r.id pricing_id,v.selling_price_inc_vat,v.vat_rate,v.source_json,v.total_cost_ex_vat saved_cost FROM cw_retail_prices r JOIN cw_retail_price_versions v ON v.retail_price_id=r.id AND v.version_no=(SELECT v2.version_no FROM cw_retail_price_versions v2 WHERE v2.retail_price_id=r.id AND v2.effective_date<=? ORDER BY v2.effective_date DESC,v2.version_no DESC LIMIT 1) WHERE r.active=1';
+    $args=[rpm_today()];
+    if($parent){$sql.=' AND r.woo_product_id=?';$args[]=$parent;}
+    if($variation){$sql.=' AND r.woo_variation_id=?';$args[]=$variation;}
+    $q=$pdo->prepare($sql);$q->execute($args);$prices=$q->fetchAll();$rows=[];
     foreach($prices as $price){if(!rpm_find($s['products'],'id',$price['product_id']))continue;$history=json_decode($price['source_json'],true)?:[];$b=$price;$b['website_key']=$price['woo_product_id']?$price['woo_product_id'].':'.($price['woo_variation_id']??0):'';$b['vat_treatment']=$history['vat_treatment']??((float)$price['vat_rate']===0?'zero':'standard');
         foreach(['packaging_mode','packaging_material_id','packaging_manual_cost','packaging_confirmed'] as $field)if(array_key_exists($field,$history))$b[$field]=$history[$field];
         try{$row=rpm_preview($s,$settings,$b);}catch(DomainException $e){$b['website_key']='';$b['packaging_setup_id']=0;$row=rpm_preview($s,$settings,$b);$row['issues'][]=$e->getMessage();}
-        $row['id']=(int)$price['pricing_id'];$row['version']=(int)$price['current_version'];$row['saved']=true;$row['effective_date']=$price['effective_date'];$row['cost_changed']=$row['total_cost_ex_vat']!==null&&abs($row['total_cost_ex_vat']-(float)$price['saved_cost'])>0.00001;$rows[]=$row;$covered[$price['product_id'].':'.$price['size_conversion_id']]=true;
+        $row['id']=(int)$price['pricing_id'];$row['version']=(int)$price['current_version'];$row['saved']=true;$row['effective_date']=$price['effective_date'];$row['cost_changed']=$row['total_cost_ex_vat']!==null&&abs($row['total_cost_ex_vat']-(float)$price['saved_cost'])>0.00001;$rows[]=$row;
+        if($covered!==null)$covered[$price['product_id']][(string)$price['size_conversion_id']]=true;
     }
-    foreach($s['products']as $p){$proposals=[];foreach($s['website']as $site){if(function_exists('rpd_match')&&(($candidate=rpd_match($site,$s))!==null)&&(int)$candidate['id']===(int)$p['id']){$size=rpm_site_size($site,rpm_sizes($s,$p));if($size===null&&(($site['product_type']??'')==='simple'||!empty($p['woo_variation_id']))&&in_array($p['costing_basis'],['count','ready_made'],true))$size=0;if($size!==null&&!isset($covered[$p['id'].':'.$size]))$proposals[$size]=['size_conversion_id'=>$size,'website_key'=>isset($proposals[$size])?'':$site['product_id'].':'.$site['variation_id']];}}
-        $has=false;foreach($covered as $key=>$v)if(strpos($key,$p['id'].':')===0)$has=true;
+    return $rows;
+}
+function rpm_rows(PDO $pdo,array $s,array $settings):array {
+    $covered=[];
+    $rows=rpm_saved_rows($pdo,$s,$settings,0,0,$covered);
+    $sitesByProduct=[];
+    if(function_exists('rpd_match')){
+        $index=rpd_match_index($s['products']);
+        foreach($s['website'] as $site){
+            $candidate=rpd_match($site,$s,$index);
+            if($candidate)$sitesByProduct[$candidate['id']][]=$site;
+        }
+    }
+    foreach($s['products'] as $p){
+        $pid=$p['id'];$proposals=[];$has=isset($covered[$pid]);
+        foreach($sitesByProduct[$pid]??[] as $site){
+            $size=rpm_site_size($site,rpm_sizes($s,$p));
+            if($size===null&&(($site['product_type']??'')==='simple'||!empty($p['woo_variation_id']))&&in_array($p['costing_basis'],['count','ready_made'],true))$size=0;
+            if($size!==null&&!isset($covered[$pid][$size]))$proposals[$size]=['size_conversion_id'=>$size,'website_key'=>isset($proposals[$size])?'':$site['product_id'].':'.$site['variation_id']];
+        }
         if(!$has&&!$proposals)$proposals[]=['size_conversion_id'=>null,'website_key'=>''];
         foreach($proposals as $b){$b['product_id']=$p['id'];if(!empty($b['website_key']))foreach($s['website'] as $web)if($web['product_id'].':'.$web['variation_id']===$b['website_key']){$b=array_merge($web['retained_body']??[],$b,cwp_vat($web,$settings));$b['website_confirmed']=true;break;}$row=rpm_preview($s,$settings,$b);$row['id']=0;$row['version']=0;$row['saved']=false;$row['effective_date']=rpm_today();$row['cost_changed']=false;if(isset($web['retained_body'])&&!empty($b['website_key']))$row['sheet_body']=$b;$rows[]=$row;}
     }
@@ -138,7 +167,7 @@ function rpm_summary(array $rows):array {
     foreach($rows as $r){if($r['saved']&&$r['size_conversion_id']!==null)$out['rows']++;if($r['saved']&&$r['selling_price_inc_vat']>0)$out['priced']++;if($r['issues'])$out['attention']++;if($r['saved']&&$r['website_key'])$out['linked']++;foreach(['inventory_cost'=>'stock_cost','retail_value'=>'retail_value','projected_profit'=>'projected_profit']as $key=>$field)if($r['saved']&&$r[$field]!==null){$out[$key]+=$r[$field];$out['coverage'][$key]++;}}
     return $out;
 }
-function rpm_save(PDO $pdo,array $b,array $settings):array {
+function rpm_save(PDO $pdo,array $b,array $settings,?array $transactionSources=null):array {
     $b=rpm_apply_vat($b);
     if(!empty($b['manual_name']))throw new DomainException('This manual catalogue entry is saved by sheet autosave. Its identity must not be replaced by the linked supplier product.');
     $pid=(int)($b['product_id']??0);$sizeId=(int)($b['size_conversion_id']??-1);$id=(int)($b['id']??0);$date=(string)($b['effective_date']??'');$dt=DateTimeImmutable::createFromFormat('!Y-m-d',$date);
@@ -154,7 +183,7 @@ function rpm_save(PDO $pdo,array $b,array $settings):array {
         if($current&&($id!==(int)$current['id']))throw new DomainException('This product-size already exists. Open existing pricing record #'.$current['id'].'.');
         if($id&&!$current)throw new DomainException('Changing size requires Save as New Size. The original record is preserved.');
         if($current&&(int)($b['version']??0)!==(int)$current['current_version'])throw new DomainException('This price was updated elsewhere. Reload and review the latest version.');
-        $s=rpm_sources($pdo);$r=rpm_preview($s,$settings,$b);
+        $s=$transactionSources??rpm_sources($pdo);$r=rpm_preview($s,$settings,$b);
         if(!hash_equals($r['source_token'],(string)($b['source_token']??'')))throw new DomainException('Source costs, packaging or website data changed. Refresh the preview and review before saving.');
         if($r['total_cost_ex_vat']===null)throw new DomainException('Complete the approved source and packaging costs before saving a pricing version.');
         if($r['selling_price_inc_vat']===null||$r['selling_price_inc_vat']<=0)throw new DomainException('Enter a valid selling price.');

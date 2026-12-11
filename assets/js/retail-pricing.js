@@ -177,6 +177,21 @@ function refreshPackaging(tr,d,initial=false){const b=d.body,select=$('[data-pac
  const input=$('[data-pack-manual-inline]',tr);input.hidden=b.packaging_mode!=='manual';if(document.activeElement!==input)input.value=b.packaging_manual_cost??'';$('[data-pack-check]',tr).hidden=b.packaging_mode!=='manual';$('[data-pack-confirm-inline]',tr).checked=!!b.packaging_confirmed;$('[data-pack-summary]',tr).textContent=d.row.packaging_cost_ex_vat==null?'Missing Packaging Cost':fmt(d.row.packaging_cost_ex_vat);}
 root.addEventListener('change',async e=>{const tr=e.target.closest('[data-row]');if(!tr||!e.target.matches('[data-packaging],[data-pack-confirm-inline]'))return;const d=draftFor(findRow(tr.dataset.row));if(e.target.matches('[data-packaging]')&&selectedPackagingRows.has(tr.dataset.row)&&selectedPackagingRows.size>1){const choice=e.target.value;refreshPackaging(tr,d);openBulkPackaging(choice);return}clearTimeout(d.timer);if(e.target.matches('[data-packaging]')){const value=e.target.value;d.body.packaging_mode=value.startsWith('setup')?'setup':value.startsWith('material-')?'material':value;d.body.packaging_material_id=value.startsWith('material-')?value.slice(9):0;d.body.packaging_setup_id=value.startsWith('setup-')?value.slice(6):0;d.body.packaging_confirmed=value==='none';}else d.body.packaging_confirmed=e.target.checked;retainPending(d);await preview(d);updateRow(tr,d);});
 root.addEventListener('input',e=>{const tr=e.target.closest('[data-row]');if(!tr||!e.target.matches('[data-pack-manual-inline]'))return;const d=draftFor(findRow(tr.dataset.row));d.body.packaging_manual_cost=e.target.value;d.error='';retainPending(d);clearTimeout(d.previewTimer);clearTimeout(d.timer);d.pending=true;d.previewTimer=setTimeout(async()=>{await preview(d);updateRow(tr,d)},250);});
+let summaryTimer,summaryBusy=false,summaryVersion=0;
+function schedulePricingSummary(){
+ summaryVersion++;clearTimeout(summaryTimer);
+ summaryTimer=setTimeout(refreshPricingSummary,350);
+}
+async function refreshPricingSummary(){
+ if(summaryBusy)return;
+ summaryBusy=true;
+ const version=summaryVersion,sheet=data;
+ try{
+  const latest=await request('bootstrap',{query:'&summary_only=1'});
+  if(version===summaryVersion&&sheet===data){data.summary=latest.summary;data.last_sync=latest.last_sync;renderPricingSummary()}
+ }catch{/* The next refresh retries totals. The row already has its save acknowledgement. */}
+ finally{summaryBusy=false;if(version!==summaryVersion){clearTimeout(summaryTimer);summaryTimer=setTimeout(refreshPricingSummary,350)}}
+}
 function renderPricingSummary(){
  const summary=data.summary||{};Object.entries(summary).forEach(([k,v])=>{const el=$('[data-rp-metric="'+k+'"]');if(el)el.textContent=['inventory_cost','retail_value','projected_profit'].includes(k)?(summary.coverage?.[k]?fmt(v):'—'):num(v).toLocaleString('en-NA')});
  $('[data-rp-coverage-note]').textContent=(summary.missing_cost_coverage||0)+' linked rows excluded from confirmed cost valuation · Latest successful website sync: '+(data.last_sync||'Not synced')+' · Known valuation coverage (linked sizes): '+Object.entries(summary.coverage||{}).map(([k,v])=>k.replaceAll('_',' ')+' '+v+'/'+(summary.linked||0)).join(' · ');
@@ -244,7 +259,7 @@ async function commitRow(target,explicit=false){
   // Never replace the focused input, table, filters, or other row drafts.
   if(rowElement(k)||tr)updateRow(rowElement(k)||tr,d);else calculateDraft(d);
   if(priceSignature(d.body)===d.ack){try{localStorage.removeItem(pendingPrefix+d.sheetKey)}catch{}}else retainPending(d);
-  if(!bulkPackagingBusy)request('bootstrap').then(latest=>{data.summary=latest.summary;data.last_sync=latest.last_sync;renderPricingSummary()}).catch(()=>{});
+  if(!bulkPackagingBusy)schedulePricingSummary();
  }catch(x){
   // A validation rejection rolled back. A lost response must replay its original mutation.
   d.saveRejected=!!x.autosaveRejected;if(d.saveRejected)d.inflight=null;
@@ -321,7 +336,7 @@ function openBulkPackaging(initial=''){
     d.body.packaging_mode=value.startsWith('material-')?'material':'setup';d.body.packaging_material_id=value.startsWith('material-')?value.slice(9):0;d.body.packaging_setup_id=value.startsWith('setup-')?value.slice(6):0;d.body.packaging_manual_cost='';d.body.packaging_confirmed=false;retainPending(d);
     await preview(d);const tr=rowElement(k);if(d.previewError){d.error=d.previewError;failed++;if(tr)paintSaveState(tr,d);retainPending(d)}else{if(tr)updateRow(tr,d);await commitRow(k);if(d.error||priceSignature(d.body)!==d.ack){failed++}else{saved++;selectedPackagingRows.delete(k)}}
     result.textContent=saved+' saved · '+failed+' failed · '+(targets.length-saved-failed)+' remaining';
-  }}finally{bulkPackagingBusy=false;controls.forEach(([el,disabled])=>el.disabled=disabled);renderPackagingSelection();request('bootstrap').then(latest=>{data.summary=latest.summary;data.last_sync=latest.last_sync;renderPricingSummary()}).catch(()=>{});}
+  }}finally{bulkPackagingBusy=false;controls.forEach(([el,disabled])=>el.disabled=disabled);renderPackagingSelection();schedulePricingSummary();}
   if(!failed){close();toast('Packaging saved for '+saved+' rows. Website prices unchanged.')}else{submit.disabled=true;result.textContent=saved+' saved; '+failed+' failed. Failed rows remain selected with their edits retained. Close this window and use each row’s Retry action.';$$('[data-bulk-close]',overlay).forEach(b=>b.textContent='Close')}
  });
 }

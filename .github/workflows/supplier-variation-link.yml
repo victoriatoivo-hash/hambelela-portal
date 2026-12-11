@@ -1,7 +1,7 @@
-name: Verify and release supplier matching
+name: Verify and release pricing performance improvements
 on:
   push:
-    branches: [codex/pricing-match-isolation]
+    branches: [codex/pricing-speed]
     paths: [.github/workflows/supplier-variation-link.yml]
 permissions:
   contents: read
