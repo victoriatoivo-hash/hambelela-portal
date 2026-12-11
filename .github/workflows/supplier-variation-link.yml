@@ -1,8 +1,8 @@
-name: Reuse approved one-unit pricing when matching products
+name: Correct pricing reload warnings
 # Validate matching responses before rendering a preview or confirming success.
 on:
   push:
-    branches: [codex/pricing-match-existing-unit]
+    branches: [codex/pricing-reload-warning]
     paths: [.github/workflows/supplier-variation-link.yml]
 permissions:
   contents: read

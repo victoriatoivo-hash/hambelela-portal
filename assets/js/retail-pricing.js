@@ -48,7 +48,7 @@ const key=r=>r.client_key||(r.id?'id-'+r.id:'new-'+r.product_id+'-'+(r.size_conv
 const findRow=k=>data.rows.find(r=>key(r)===k)||localRows.get(k);
 const allRows=()=>[...data.rows,...localRows.values()];
 const form=$('[data-rp-form]'),drawer=$('[data-rp-drawer]');
-let drawerDraft=null,drawerDirty=false,returnFocus=null,searchTimer;
+let drawerDraft=null,drawerBaseline=null,returnFocus=null,searchTimer;
 const pageSize=50,packagingOptionsCache=new Map(),categoryTextCache=new Map();let sheetPage=0;
 const categoryText=value=>{const raw=String(value||'');if(!categoryTextCache.has(raw)){const text=document.createElement('textarea');text.innerHTML=raw.replace(/</g,'&lt;').replace(/>/g,'&gt;');categoryTextCache.set(raw,text.value.trim())}return categoryTextCache.get(raw)};
 const categoryNames=value=>categoryText(value).split(',').map(v=>v.trim()).filter(Boolean);
@@ -77,19 +77,57 @@ function pricingPages(rows=filteredRows()){
 // Reorder existing nodes only after leaving a row; never interrupt typing or autosave.
 function orderVisibleRows(){if(document.activeElement?.closest('[data-row]'))return;const body=$('[data-rp-rows]'),nodes=$$('[data-row]',body).sort((a,b)=>comparePricingRows(findRow(a.dataset.row),findRow(b.dataset.row)));nodes.forEach((node,i)=>{if(body.children[i]!==node)body.insertBefore(node,body.children[i]||null)});}
 function bodyFor(r){const b=autoVat(r.sheet_body?{packaging_mode:r.packaging_mode||'setup',...r.sheet_body}:{website_origin:!!r.website_origin,manual_name:r.manual_name||'',manual_code:r.manual_code||'',manual_category:r.manual_category||'',manual_basis:r.manual_basis||'weight',id:r.id||0,version:r.version||0,product_id:r.product_id,size_conversion_id:r.size_conversion_id??'',packaging_setup_id:r.packaging_setup_id||0,packaging_material_id:r.packaging_material_id||0,packaging_mode:r.packaging_mode||'setup',packaging_manual_cost:r.packaging_manual_cost??'',packaging_confirmed:!!r.packaging_confirmed,website_key:r.website_key||'',selling_price_inc_vat:r.selling_price_inc_vat??'',vat_treatment:r.vat_treatment||'',vat_rate:r.vat_rate??data.settings.retail_vat_rate??15,effective_date:r.effective_date||localDate(),source_token:r.source_token,website_confirmed:!!r.saved&&!!r.website_key});if(r.website_price_defaulted&&b.selling_price_source!=='manual'&&(b.selling_price_inc_vat===''||b.selling_price_inc_vat==null)){b.selling_price_inc_vat=r.selling_price_inc_vat;b.selling_price_source='website'}if(r.website_size_defaulted&&(b.size_conversion_id===''||b.size_conversion_id==null))b.size_conversion_id=r.size_conversion_id;return b}
+// Compare pricing values independently of the PHP field order and HTML input types.
+const numericFields=new Set(['id','version','product_id','size_conversion_id','packaging_setup_id','packaging_material_id','packaging_manual_cost','selling_price_inc_vat','vat_rate']);
+function fieldValue(name,value){
+ if(value==null||value==='')return '';
+ if(numericFields.has(name)){
+  const text=String(value);
+  if(/^-?\d+(?:\.\d+)?$/.test(text))return text.replace(/^(-?)0+(?=\d)/,'$1').replace(/(\.\d*?)0+$/,'$1').replace(/\.$/,'');
+ }
+ return value;
+}
+function priceSignature(body){
+ return JSON.stringify(Object.keys(body).filter(k=>body[k]!==undefined).sort().map(k=>[k,fieldValue(k,body[k])]));
+}
+function setWorkingPrice(body,value,original){
+ body.selling_price_inc_vat=value;
+ if(fieldValue('selling_price_inc_vat',value)!==fieldValue('selling_price_inc_vat',original.selling_price_inc_vat)){
+  body.selling_price_source='manual';
+ }else if(original.selling_price_source===undefined){
+  delete body.selling_price_source;
+ }else{
+  body.selling_price_source=original.selling_price_source;
+ }
+}
+function drawerHasChanges(){
+ if(!drawerDraft||!drawerBaseline)return false;
+ const fields=['product_id','size_conversion_id','packaging_mode','packaging_setup_id','packaging_material_id','packaging_manual_cost','packaging_confirmed','selling_price_inc_vat','effective_date','website_key','website_confirmed'];
+ return fields.some(k=>fieldValue(k,drawerDraft.body[k])!==fieldValue(k,drawerBaseline[k]));
+}
 function draftFor(r){
  const k=key(r);
  if(!drafts.has(k)){
   const body=bodyFor(r);
   r.sheet_key=r.sheet_key||(r.id?'price-row-'+r.id:'sheet-'+crypto.randomUUID());
-  drafts.set(k,{original:r,row:{...r},body,ack:JSON.stringify(body),sheetKey:r.sheet_key,serverRevision:r.sheet_revision||0,revision:0,busy:false,error:''});
+  drafts.set(k,{original:r,row:{...r},body,ack:priceSignature(body),sheetKey:r.sheet_key,serverRevision:r.sheet_revision||0,revision:0,busy:false,error:''});
  }
  return drafts.get(k);
 }
 const pendingPrefix='hambelela-pricing-pending-v1-'+(root.dataset.owner||'0')+'-';
-function retainPending(d){try{localStorage.setItem(pendingPrefix+d.sheetKey,JSON.stringify({original:d.original,body:d.body,sheetKey:d.sheetKey,serverRevision:d.serverRevision,inflight:d.inflight||null}))}catch{d.storageWarning=true}}
-function queueSave(tr,d){if(!d)return;if(tr)d.element=tr;if(d.busy||d.error||d.pending||(!d.inflight&&JSON.stringify(d.body)===d.ack))return;retainPending(d);clearTimeout(d.timer);d.timer=setTimeout(()=>commitRow(key(d.original)),650)}
-function hasPendingEdit(d){return d.busy||d.inflight||JSON.stringify(d.body)!==d.ack}
+function retainPending(d){
+ const storageKey=pendingPrefix+d.sheetKey;
+ try{
+  if(!hasPendingEdit(d)){
+   if(d.retained&&localStorage.getItem(storageKey)===d.retained)localStorage.removeItem(storageKey);
+   d.retained=null;return;
+  }
+  d.retained=JSON.stringify({original:d.original,body:d.body,sheetKey:d.sheetKey,serverRevision:d.serverRevision,inflight:d.inflight||null});
+  localStorage.setItem(storageKey,d.retained);
+ }catch{d.storageWarning=true}
+}
+function queueSave(tr,d){if(!d)return;if(tr)d.element=tr;if(!hasPendingEdit(d)){retainPending(d);return}if(d.busy||d.error||d.pending)return;retainPending(d);clearTimeout(d.timer);d.timer=setTimeout(()=>commitRow(key(d.original)),650)}
+function hasPendingEdit(d){return d.busy||d.inflight||priceSignature(d.body)!==d.ack}
 function pendingCount(){return [...drafts.values()].filter(hasPendingEdit).length}
 function pendingSaveMessage(){
  const d=[...drafts.values()].find(d=>d.error&&hasPendingEdit(d))||[...drafts.values()].find(hasPendingEdit);
@@ -119,7 +157,7 @@ function rowHTML(original){
  const productIdentity=r.saved?'<strong class="rp4-product-name">'+esc(r.product_name)+'</strong>':'<button type="button" class="rp-sheet__select-trigger" data-product-cell>'+esc(r.product_name||'Search product…')+'</button>';
  const identity='<input type="checkbox" data-pack-select aria-label="Select '+esc(r.product_name||'new item')+' '+esc(r.size_label||'')+' for packaging" '+(selectedPackagingRows.has(k)?'checked':'')+'>';
  const size='<button type="button" class="rp-sheet__select-trigger" data-size-cell>'+esc(r.size_label||'Select Size')+'</button>';
- return '<tr data-row="'+esc(k)+'" class="'+(!original.saved?'rp-sheet__row--new ':'')+(d?'has-unsaved-changes':'')+'"><td class="rp-sheet__selection-cell">'+identity+'</td><td class="rp-sheet__product-cell"><span data-product-identity>'+productIdentity+'</span></td><td data-code>'+esc(r.short_code||'—')+'</td><td data-category>'+esc(r.category||'—')+'</td><td>'+size+'</td>'+cell('product_cost_per_unit')+'<td data-pack-cell>'+packagingHTML(b,r)+'</td>'+cell('total_cost_ex_vat')+'<td class="rp-sheet__price"><input class="rp4-inline-input rp4-selling-price" data-field="selling_price_inc_vat" aria-label="Selling price for '+esc(r.product_name||'new item')+'" type="number" min=".01" step=".01" value="'+esc(b.selling_price_inc_vat)+'"><span data-vat title="15% VAT applied automatically to every product">15% VAT</span><small data-save-state role="status">'+(d?'Unsaved':'')+'</small></td>'+fields.slice(2,5).map(cell).join('')+'<td><button type="button" class="rp4-inline-select pp-website-link" data-website title="'+esc(r.website_name||'Not linked')+'">'+esc(r.website_key?(r.website_sku||r.website_name||'Linked'):'Link Website (optional)')+'</button><small data-price-difference>'+ ('Website retail: '+fmt(r.website_price_inc_vat))+'</small></td>'+fields.slice(5).map(cell).join('')+'<td><span class="retail-pricing__status">'+esc(r.completion_status||'Incomplete')+'</span><small data-website-status>'+esc(r.website_link_status||'Not Linked')+'</small></td><td><button type="button" class="rp-sheet__actions-trigger" data-actions aria-haspopup="menu" aria-expanded="false">Actions ▾</button><span data-row-save '+(!original.saved?'':'hidden')+'><button type="button" data-save>Save Item</button><button type="button" data-cancel>Cancel</button></span><button type="button" data-row-error hidden aria-label="Save failed — Retry or Cancel"></button></td></tr>';
+ return '<tr data-row="'+esc(k)+'" class="'+(!original.saved?'rp-sheet__row--new ':'')+(d&&hasPendingEdit(d)?'has-unsaved-changes':'')+'"><td class="rp-sheet__selection-cell">'+identity+'</td><td class="rp-sheet__product-cell"><span data-product-identity>'+productIdentity+'</span></td><td data-code>'+esc(r.short_code||'—')+'</td><td data-category>'+esc(r.category||'—')+'</td><td>'+size+'</td>'+cell('product_cost_per_unit')+'<td data-pack-cell>'+packagingHTML(b,r)+'</td>'+cell('total_cost_ex_vat')+'<td class="rp-sheet__price"><input class="rp4-inline-input rp4-selling-price" data-field="selling_price_inc_vat" aria-label="Selling price for '+esc(r.product_name||'new item')+'" type="number" min=".01" step=".01" value="'+esc(b.selling_price_inc_vat)+'"><span data-vat title="15% VAT applied automatically to every product">15% VAT</span><small data-save-state role="status">'+(d&&hasPendingEdit(d)?'Unsaved':'')+'</small></td>'+fields.slice(2,5).map(cell).join('')+'<td><button type="button" class="rp4-inline-select pp-website-link" data-website title="'+esc(r.website_name||'Not linked')+'">'+esc(r.website_key?(r.website_sku||r.website_name||'Linked'):'Link Website (optional)')+'</button><small data-price-difference>'+ ('Website retail: '+fmt(r.website_price_inc_vat))+'</small></td>'+fields.slice(5).map(cell).join('')+'<td><span class="retail-pricing__status">'+esc(r.completion_status||'Incomplete')+'</span><small data-website-status>'+esc(r.website_link_status||'Not Linked')+'</small></td><td><button type="button" class="rp-sheet__actions-trigger" data-actions aria-haspopup="menu" aria-expanded="false">Actions ▾</button><span data-row-save '+(!original.saved?'':'hidden')+'><button type="button" data-save>Save Item</button><button type="button" data-cancel>Cancel</button></span><button type="button" data-row-error hidden aria-label="Save failed — Retry or Cancel"></button></td></tr>';
 }
 function packagingOptions(b){const k=JSON.stringify([b.product_id,b.size_conversion_id,b.manual_category,b.manual_name]);if(!packagingOptionsCache.has(k))packagingOptionsCache.set(k,'<option value="setup">Choose packaging setup</option>'+options(matchingSetups(b).filter(s=>s.complete),s=>'setup-'+s.id,s=>s.setup_name+' · '+fmt(s.cost_ex_vat))+'<optgroup label="Saved materials — one per finished item">'+options((data.materials||[]).filter(m=>m.cost_ex_vat!=null),m=>'material-'+m.id,m=>fmt(m.cost_ex_vat)+' · '+m.item_name+' · '+(m.supplier_name||'')+' · '+(m.supplier_sku||''))+'</optgroup><option value="manual">Manual cost (excl. VAT)</option><option value="none">No Packaging Required</option>');return packagingOptionsCache.get(k)}
 function packagingHTML(b,r){return '<select class="pp-packaging-select" data-packaging aria-label="Packaging / Size">'+packagingOptions(b)+'</select><input data-pack-manual-inline aria-label="Manual packaging cost excluding VAT" type="number" min="0" step=".0001" value="'+esc(b.packaging_manual_cost??'')+'" '+(b.packaging_mode==='manual'?'':'hidden')+'><label data-pack-check '+(b.packaging_mode==='manual'?'':'hidden')+'><input type="checkbox" data-pack-confirm-inline '+(b.packaging_confirmed?'checked':'')+'> Confirm cost</label><small data-pack-summary>'+esc(r.packaging_setup||'Missing Packaging Cost')+'</small>'}
@@ -142,10 +180,20 @@ function renderPricing(){
  const matchButton=$('[data-rp-matching]');if(matchButton){const missing=new Set(allRows().filter(r=>r.website_key&&!num(r.product_id)).map(r=>r.website_key.split(':')[0]));const unlinked=data.products.filter(p=>p.landed_cost_id&&!num(p.woo_product_id));matchButton.textContent='Products Needing Matching · '+missing.size+' website / '+unlinked.length+' supplier';}
  $$('[data-row]',root).forEach(tr=>{const r=byKey.get(tr.dataset.row),d=drafts.get(tr.dataset.row);refreshPackaging(tr,d||{body:bodyFor(r),row:r},true);$('[data-category]',tr).textContent=categoryText((d?.row||r).category)||'—';if(d){d.element=tr;paintSaveState(tr,d)}else if(r.website_price_defaulted)$('[data-save-state]',tr).textContent='Website price';else if(r.sheet_revision)$('[data-save-state]',tr).textContent='✓ Saved'});draftCount();renderPackagingSelection();
 }
-function draftCount(){const count=pendingCount();$('[data-rp-drafts]').textContent=count?count+' row'+(count===1?'':'s')+' with unsaved changes · '+([...drafts.values()].some(d=>d.error&&hasPendingEdit(d))?pendingSaveMessage():'Autosave enabled'):'All changes saved · Internal pricing sheet only';const ordered=filteredRows(),total=ordered.length,pages=pricingPages(ordered);$('[data-rp-results]').textContent=total+' results';const pager=$('[data-rp-pagination]');if(pager){pager.hidden=pages.length<=1;$('[data-rp-page-label]').textContent='Page '+(sheetPage+1)+' of '+pages.length+' · Product sizes kept together';$('[data-rp-prev]').disabled=sheetPage===0;$('[data-rp-next]').disabled=sheetPage>=pages.length-1}}
-function paintSaveState(tr,d){const dirty=JSON.stringify(d.body)!==d.ack;$('[data-save-state]',tr).textContent=d.busy?'Saving…':d.error?'Save failed · Retry':dirty?'Unsaved changes':(d.row.website_price_defaulted||d.original.website_price_defaulted)&&d.body.selling_price_source!=='manual'?'Website price':'✓ Saved';$('[data-save-state]',tr).title=d.note||'';$('[data-row-error]',tr).hidden=!d.error;$('[data-row-error]',tr).textContent=d.error?'Save failed · Retry':'';$('[data-row-error]',tr).title=d.error||'';tr.classList.toggle('has-unsaved-changes',dirty);if(d.note&&!dirty)$('.retail-pricing__status',tr).title=d.note+' · '+(d.row.issues||[]).join(' · ')}
+function renderSaveSummary(){
+ const pending=[...drafts.values()].filter(hasPendingEdit);
+ const messages=[];
+ if(pending.length){
+  if(pending.every(d=>d.busy))messages.push('Saving pricing changes…');
+  else messages.push(pending.length+' row'+(pending.length===1?'':'s')+' with unsaved changes · '+(pending.some(d=>d.error)?pendingSaveMessage():'Autosave enabled'));
+ }
+ if(drawerHasChanges())messages.push('Unsaved changes in pricing details');
+ $('[data-rp-drafts]').textContent=messages.join(' · ')||'All changes saved · Internal pricing sheet only';
+}
+function draftCount(){renderSaveSummary();const ordered=filteredRows(),total=ordered.length,pages=pricingPages(ordered);$('[data-rp-results]').textContent=total+' results';const pager=$('[data-rp-pagination]');if(pager){pager.hidden=pages.length<=1;$('[data-rp-page-label]').textContent='Page '+(sheetPage+1)+' of '+pages.length+' · Product sizes kept together';$('[data-rp-prev]').disabled=sheetPage===0;$('[data-rp-next]').disabled=sheetPage>=pages.length-1}}
+function paintSaveState(tr,d){const dirty=priceSignature(d.body)!==d.ack;$('[data-save-state]',tr).textContent=d.busy?'Saving…':d.error?'Save failed · Retry':dirty?'Unsaved changes':(d.row.website_price_defaulted||d.original.website_price_defaulted)&&d.body.selling_price_source!=='manual'?'Website price':(d.serverRevision||d.original.saved?'✓ Saved':'');$('[data-save-state]',tr).title=d.note||'';$('[data-row-error]',tr).hidden=!d.error;$('[data-row-error]',tr).textContent=d.error?'Save failed · Retry':'';$('[data-row-error]',tr).title=d.error||'';tr.classList.toggle('has-unsaved-changes',dirty);if(d.note&&!dirty)$('.retail-pricing__status',tr).title=d.note+' · '+(d.row.issues||[]).join(' · ')}
 function updateRow(tr,d){
- if(!d.sheetKey){d.original.sheet_key=d.original.sheet_key||'sheet-'+crypto.randomUUID();d.sheetKey=d.original.sheet_key;d.serverRevision=d.original.sheet_revision||0;d.ack=JSON.stringify(bodyFor(d.original));}
+ if(!d.sheetKey){d.original.sheet_key=d.original.sheet_key||'sheet-'+crypto.randomUUID();d.sheetKey=d.original.sheet_key;d.serverRevision=d.original.sheet_revision||0;d.ack=priceSignature(bodyFor(d.original));}
  calculateDraft(d);tr.classList.add('has-unsaved-changes');$('[data-row-save]',tr).hidden=true;
  fields.forEach(n=>{$('[data-value="'+n+'"]',tr).textContent=valueText(d.row,n)});$('.retail-pricing__status',tr).textContent=d.row.completion_status||'Incomplete';$('.retail-pricing__status',tr).title=(d.row.issues||[]).join(' · ');$('[data-price-difference]',tr).textContent='Website retail: '+fmt(d.row.website_price_inc_vat);
  decorateCostLink(tr,d.row);
@@ -172,21 +220,21 @@ async function saveDraft(d){
 }
 root.addEventListener('input',e=>{
  const tr=e.target.closest('[data-row]');if(!tr||e.target.dataset.field!=='selling_price_inc_vat')return;
- const original=findRow(tr.dataset.row),d=draftFor(original);d.body.selling_price_inc_vat=e.target.value;d.body.selling_price_source='manual';d.requestId=null;d.error='';retainPending(d);updateRow(tr,d);
+ const original=findRow(tr.dataset.row),d=draftFor(original);setWorkingPrice(d.body,e.target.value,bodyFor(d.original));d.requestId=null;d.error='';retainPending(d);updateRow(tr,d);
 });
 async function commitRow(target,explicit=false){
  const k=typeof target==='string'?target:target?.dataset.row,d=drafts.get(k);if(!d||d.busy||d.pending)return;const tr=rowElement(k)||d.element||(typeof target==='string'?null:target);clearTimeout(d.timer);
- if(!d.inflight&&JSON.stringify(d.body)===d.ack){if(tr)paintSaveState(tr,d);return}
+ if(!d.inflight&&priceSignature(d.body)===d.ack){retainPending(d);if(tr)paintSaveState(tr,d);draftCount();return}
  d.inflight=d.inflight||{row_key:d.sheetKey,revision:d.serverRevision,mutation_id:crypto.randomUUID(),body:JSON.parse(JSON.stringify(d.body))};
  const sent=d.inflight;d.busy=true;d.error='';retainPending(d);if(tr)paintSaveState(tr,d);
  try{const result=await request('autosave',{method:'POST',body:sent});
-  const newer=JSON.stringify(d.body)!==JSON.stringify(sent.body);d.serverRevision=result.revision;d.inflight=null;d.ack=JSON.stringify(result.body);d.note=result.note||'';
+  const newer=priceSignature(d.body)!==priceSignature(sent.body);d.serverRevision=result.revision;d.inflight=null;d.ack=priceSignature(result.body);d.note=result.note||'';
   const saved={...result.row,client_key:k,sheet_key:d.sheetKey,sheet_revision:result.revision,sheet_body:result.body,sheet_note:result.note};d.original=saved;localRows.set(k,saved);data.rows=data.rows.filter(r=>{if(key(r)===k)return false;const superseded=!r.saved&&!drafts.has(key(r))&&((saved.website_key&&r.website_key===saved.website_key)||(!r.website_key&&num(saved.product_id)>0&&num(r.product_id)===num(saved.product_id)&&(r.size_conversion_id==null||String(r.size_conversion_id)===String(saved.size_conversion_id))));if(superseded)rowElement(key(r))?.remove();return !superseded});
   if(newer){d.body.id=result.body.id||0;d.body.version=result.body.version||0;d.row.id=d.body.id;d.row.version=d.body.version;d.row.saved=!!d.body.id;}else{d.body={...result.body};d.row={...saved};}
   if(tr&&saved.saved&&!saved.manual_name){$('[data-product-identity]',tr).innerHTML='<strong class="rp4-product-name">'+esc(saved.product_name)+'</strong>';tr.classList.remove('rp-sheet__row--new')}
   // Never replace the focused input, table, filters, or other row drafts.
   if(rowElement(k)||tr)updateRow(rowElement(k)||tr,d);else calculateDraft(d);
-  if(JSON.stringify(d.body)===d.ack){try{localStorage.removeItem(pendingPrefix+d.sheetKey)}catch{}}else retainPending(d);
+  if(priceSignature(d.body)===d.ack){try{localStorage.removeItem(pendingPrefix+d.sheetKey)}catch{}}else retainPending(d);
   if(!bulkPackagingBusy)request('bootstrap').then(latest=>{data.summary=latest.summary;data.last_sync=latest.last_sync;renderPricingSummary()}).catch(()=>{});
  }catch(x){
   // A validation rejection rolled back. A lost response must replay its original mutation.
@@ -198,7 +246,7 @@ root.addEventListener('focusout',e=>{if(e.target.matches('[data-field="selling_p
 root.addEventListener('keydown',e=>{
  if(!e.target.matches('[data-field="selling_price_inc_vat"]'))return;const tr=e.target.closest('[data-row]');
  if(e.key==='Enter'){e.preventDefault();commitRow(tr)}
- if(e.key==='Escape'){const d=drafts.get(tr.dataset.row);if(d&&!d.busy&&!d.inflight){clearTimeout(d.timer);const prior=bodyFor(d.original);e.target.value=prior.selling_price_inc_vat??'';d.body.selling_price_inc_vat=e.target.value;if(prior.selling_price_source)d.body.selling_price_source=prior.selling_price_source;else delete d.body.selling_price_source;d.error='';updateRow(tr,d);if(JSON.stringify(d.body)===d.ack){try{localStorage.removeItem(pendingPrefix+d.sheetKey)}catch{}}}}
+ if(e.key==='Escape'){const d=drafts.get(tr.dataset.row);if(d&&!d.busy&&!d.inflight){clearTimeout(d.timer);const prior=bodyFor(d.original);e.target.value=prior.selling_price_inc_vat??'';d.body.selling_price_inc_vat=e.target.value;if(prior.selling_price_source)d.body.selling_price_source=prior.selling_price_source;else delete d.body.selling_price_source;d.error='';updateRow(tr,d);if(priceSignature(d.body)===d.ack){try{localStorage.removeItem(pendingPrefix+d.sheetKey)}catch{}}}}
 });
 root.addEventListener('click',async e=>{
  const tr=e.target.closest('[data-row]');if(!tr||drafts.get(tr.dataset.row)?.committing)return;const original=findRow(tr.dataset.row),k=key(original);
@@ -210,7 +258,11 @@ root.addEventListener('click',async e=>{
  if(e.target.closest('[data-website]')){openCellEditor(tr,'website');return}
  if(e.target.closest('[data-row-error]')){openActions(tr);return}
  if(e.target.closest('[data-cancel]')){cancelRow(tr);return}
- if(e.target.closest('[data-save]')){draftFor(original);await commitRow(tr,true)}
+ if(e.target.closest('[data-save]')){
+  const d=draftFor(original);
+  if(localRows.has(k)&&!d.serverRevision&&!original.saved)d.ack=null;
+  await commitRow(tr,true);
+ }
 });
 function freshProduct(pid){const p=data.products.find(p=>num(p.id)===num(pid));return {id:0,version:0,saved:false,product_id:pid,product_name:p?.product_name,short_code:p?.short_code,category:p?.product_category,basis:p?.costing_basis,size_conversion_id:null,website_key:'',selling_price_inc_vat:null,vat_treatment:'',effective_date:localDate()}}
 let cellEditor=null,cellAnchor=null,cellResize=null;
@@ -258,14 +310,14 @@ function openBulkPackaging(initial=''){
   let saved=0,failed=0;const value=select.value;
   try{for(const r of targets){const k=key(r),d=draftFor(findRow(k));clearTimeout(d.timer);
     d.body.packaging_mode=value.startsWith('material-')?'material':'setup';d.body.packaging_material_id=value.startsWith('material-')?value.slice(9):0;d.body.packaging_setup_id=value.startsWith('setup-')?value.slice(6):0;d.body.packaging_manual_cost='';d.body.packaging_confirmed=false;retainPending(d);
-    await preview(d);const tr=rowElement(k);if(d.previewError){d.error=d.previewError;failed++;if(tr)paintSaveState(tr,d);retainPending(d)}else{if(tr)updateRow(tr,d);await commitRow(k);if(d.error||JSON.stringify(d.body)!==d.ack){failed++}else{saved++;selectedPackagingRows.delete(k)}}
+    await preview(d);const tr=rowElement(k);if(d.previewError){d.error=d.previewError;failed++;if(tr)paintSaveState(tr,d);retainPending(d)}else{if(tr)updateRow(tr,d);await commitRow(k);if(d.error||priceSignature(d.body)!==d.ack){failed++}else{saved++;selectedPackagingRows.delete(k)}}
     result.textContent=saved+' saved · '+failed+' failed · '+(targets.length-saved-failed)+' remaining';
   }}finally{bulkPackagingBusy=false;controls.forEach(([el,disabled])=>el.disabled=disabled);renderPackagingSelection();request('bootstrap').then(latest=>{data.summary=latest.summary;data.last_sync=latest.last_sync;renderPricingSummary()}).catch(()=>{});}
   if(!failed){close();toast('Packaging saved for '+saved+' rows. Website prices unchanged.')}else{submit.disabled=true;result.textContent=saved+' saved; '+failed+' failed. Failed rows remain selected with their edits retained. Close this window and use each row’s Retry action.';$$('[data-bulk-close]',overlay).forEach(b=>b.textContent='Close')}
  });
 }
 async function cancelRow(tr){const k=tr.dataset.row,d=draftFor(findRow(k));if(d.busy)return;clearTimeout(d.timer);if(d.inflight){await commitRow(tr,true);if(d.error)return}if(d.original.saved){d.body=bodyFor(d.original);d.row={...d.original};d.error='';d.inflight=null;$('[data-field]',tr).value=d.body.selling_price_inc_vat??'';updateRow(tr,d);return}try{if(d.serverRevision){await request('autosave',{method:'POST',body:{row_key:d.sheetKey,revision:d.serverRevision,mutation_id:crypto.randomUUID(),body:d.body,archive:true}})}localStorage.removeItem(pendingPrefix+d.sheetKey);d.revision++;drafts.delete(k);localRows.delete(k);data.rows=data.rows.filter(r=>key(r)!==k);tr.remove();draftCount()}catch(e){d.error=e.message;paintSaveState(tr,d)}}
-function addSheetRow(pid=0,template=null){const manual=template?.manual_name?{manual_name:template.manual_name,manual_code:template.manual_code,manual_category:template.manual_category,manual_basis:template.manual_basis,product_name:template.manual_name,short_code:template.manual_code,category:template.manual_category}:{};const r={...freshProduct(pid),...manual,client_key:'draft-'+crypto.randomUUID()},k=key(r);localRows.set(k,r);const d=draftFor(r);d.ack=null;$('[data-empty]')?.remove();$('[data-rp-rows]').insertAdjacentHTML('beforeend',rowHTML(r));const tr=rowElement(k);if(pid||manual.manual_name){preview(d).then(()=>{if(tr.isConnected)updateRow(tr,d)});openSizePicker(tr)}else openProductPicker(tr);queueSave(tr,d);draftCount();return tr}
+function addSheetRow(pid=0,template=null){const manual=template?.manual_name?{manual_name:template.manual_name,manual_code:template.manual_code,manual_category:template.manual_category,manual_basis:template.manual_basis,product_name:template.manual_name,short_code:template.manual_code,category:template.manual_category}:{};const r={...freshProduct(pid),...manual,client_key:'draft-'+crypto.randomUUID()},k=key(r);localRows.set(k,r);const d=draftFor(r);if(pid||manual.manual_name)d.ack=null;$('[data-empty]')?.remove();$('[data-rp-rows]').insertAdjacentHTML('beforeend',rowHTML(r));const tr=rowElement(k);if(pid||manual.manual_name){preview(d).then(()=>{if(tr.isConnected)updateRow(tr,d)});openSizePicker(tr)}else openProductPicker(tr);queueSave(tr,d);draftCount();return tr}
 function showExisting(r){closeCellEditor();let tr=rowElement(key(r));if(!tr){$('[data-rp-rows]').insertAdjacentHTML('beforeend',rowHTML(r));tr=rowElement(key(r))}const input=$('[data-field="selling_price_inc_vat"]',tr);input.focus();toast('Existing product-size record selected. No duplicate created.')}
 function decorateCostLink(tr,r){
  const cell=$('[data-source-cell]',tr);if(!cell||!r)return;
@@ -366,12 +418,12 @@ async function loadPricing(){
  try{data=await request('bootstrap');
   // Retired server drafts must not linger as duplicate supplier rows. Never discard pending edits.
   const activeSheetKeys=new Set((data.sheet_entries||[]).map(entry=>entry.row_key));
-  for(const [k,r] of localRows){const d=drafts.get(k),clean=!d||(!d.busy&&!d.inflight&&!d.pending&&JSON.stringify(d.body)===d.ack);if(r.sheet_revision>0&&requestedSheetRevisions.get(k)===r.sheet_revision&&!activeSheetKeys.has(r.sheet_key)&&clean){clearTimeout(d?.timer);drafts.delete(k);localRows.delete(k);selectedPackagingRows.delete(k);}}
-  for(const entry of data.sheet_entries||[]){let k=[...localRows.keys()].find(k=>localRows.get(k).sheet_key===entry.row_key)||entry.row_key;const r={...entry.row,client_key:k,sheet_key:entry.row_key,sheet_revision:entry.revision,sheet_body:entry.body,sheet_note:entry.note};const liveDraft=drafts.get(k);if(!liveDraft){localRows.set(k,r);}else if(!liveDraft.busy&&!liveDraft.inflight&&JSON.stringify(liveDraft.body)===liveDraft.ack){liveDraft.original=r;liveDraft.row={...r};liveDraft.body={...entry.body};liveDraft.ack=JSON.stringify(entry.body);localRows.set(k,r);}data.rows=data.rows.filter(row=>!(r.id&&num(row.id)===num(r.id))&&!(entry.body.website_key&&row.website_key===entry.body.website_key)&&!(!row.saved&&!row.website_key&&num(r.product_id)>0&&num(row.product_id)===num(r.product_id)&&(row.size_conversion_id==null||String(row.size_conversion_id)===String(r.size_conversion_id))))}
+  for(const [k,r] of localRows){const d=drafts.get(k),clean=!d||(!d.busy&&!d.inflight&&!d.pending&&priceSignature(d.body)===d.ack);if(r.sheet_revision>0&&requestedSheetRevisions.get(k)===r.sheet_revision&&!activeSheetKeys.has(r.sheet_key)&&clean){clearTimeout(d?.timer);drafts.delete(k);localRows.delete(k);selectedPackagingRows.delete(k);}}
+  for(const entry of data.sheet_entries||[]){let k=[...localRows.keys()].find(k=>localRows.get(k).sheet_key===entry.row_key)||entry.row_key;const r={...entry.row,client_key:k,sheet_key:entry.row_key,sheet_revision:entry.revision,sheet_body:entry.body,sheet_note:entry.note};const liveDraft=drafts.get(k);if(!liveDraft){localRows.set(k,r);}else if(!liveDraft.busy&&!liveDraft.inflight&&priceSignature(liveDraft.body)===liveDraft.ack){liveDraft.serverRevision=entry.revision;liveDraft.original=r;liveDraft.row={...r};liveDraft.body={...entry.body};liveDraft.ack=priceSignature(entry.body);localRows.set(k,r);}data.rows=data.rows.filter(row=>!(r.id&&num(row.id)===num(r.id))&&!(entry.body.website_key&&row.website_key===entry.body.website_key)&&!(!row.saved&&!row.website_key&&num(r.product_id)>0&&num(row.product_id)===num(r.product_id)&&(row.size_conversion_id==null||String(row.size_conversion_id)===String(r.size_conversion_id))))}
   if(!loadPricing.recovered){loadPricing.recovered=true;try{for(const storedKey of Object.keys(localStorage)){if(!storedKey.startsWith(pendingPrefix))continue;const stored=JSON.parse(localStorage.getItem(storedKey));if(!stored?.sheetKey||!stored.body)continue;const k=[...localRows.keys()].find(k=>localRows.get(k).sheet_key===stored.sheetKey)||key(stored.original),r={...stored.original,client_key:k,sheet_key:stored.sheetKey};const persisted=localRows.get(k)||data.rows.find(row=>key(row)===k);
    // Older clients retained untouched catalogue rows when an editor was opened.
    const serverBody=persisted&&bodyFor(persisted);
-   if(!stored.inflight&&serverBody&&Object.keys({...serverBody,...stored.body}).every(field=>serverBody[field]===stored.body[field])){
+   if(!stored.inflight&&serverBody&&priceSignature(serverBody)===priceSignature(stored.body)){
     localStorage.removeItem(storedKey);continue;
    }
    localRows.set(k,r);data.rows=data.rows.filter(row=>key(row)!==k&&!(r.id&&num(row.id)===num(r.id)));const d={original:r,row:{...r},body:stored.body,sheetKey:stored.sheetKey,serverRevision:stored.serverRevision,ack:null,inflight:stored.inflight,revision:0,error:''};drafts.set(k,d);calculateDraft(d)}}catch(e){toast('Some locally retained edits could not be restored. '+e.message,true)}}
@@ -382,7 +434,7 @@ async function loadPricing(){
 }
 const tiles=entries=>entries.map(([label,value])=>'<div class="rp4-cost-tile"><span class="rp4-cost-tile-label">'+esc(label)+'</span><strong class="rp4-cost-tile-value">'+esc(value)+'</strong></div>').join('');
 function fillDrawer(){
- const d=drawerDraft;if(!d)return;const r=d.row,b=d.body,p=data.products.find(p=>num(p.id)===num(b.product_id));
+ const d=drawerDraft;if(!d)return;renderSaveSummary();const r=d.row,b=d.body,p=data.products.find(p=>num(p.id)===num(b.product_id));
  $('[data-rp-source-details]').innerHTML=tiles([['Product',r.product_name||'Select product'],['Short Code',r.short_code||'—'],['Category',r.category||'—'],['Supplier source',r.supplier||'Not available'],['Source date',r.cost_date||'Not available'],['Costing basis',r.basis||p?.costing_basis||'—']]);
  $('[data-rp-costs]').innerHTML=tiles([['Supplier cost / base',fmt(r.supplier_cost_per_base)],['Inbound freight / base',fmt(r.transport_cost_per_base)],['Landed cost / selected size',fmt(r.product_cost_per_unit)],['Packaging / selected size',fmt(r.packaging_cost_ex_vat)],['Total finished cost / unit',fmt(r.total_cost_ex_vat)]]);
  $('[data-rp-profit]').innerHTML=tiles([['Price excl. VAT',fmt(r.selling_price_ex_vat)],['Gross profit / unit',fmt(r.profit_per_unit)],['Gross Profit %',pct(r.margin_percent)]]);
@@ -407,24 +459,24 @@ function drawerControls(){
 async function openDrawer(original=null){
  returnFocus=document.activeElement;const r=original||{id:0,version:0,product_id:0,effective_date:localDate(),vat_rate:data.settings.retail_vat_rate??15};
  const previous=original&&drafts.get(key(original));drawerDraft=previous?{...previous,body:{...previous.body},row:{...previous.row},revision:0,pending:false,busy:false}:{original:r,row:{...r},body:bodyFor(r),revision:0,pending:false,busy:false,error:''};
- drawerDirty=!!previous&&!!hasPendingEdit(previous);form.reset();$('[data-rp-product-search]').value=r.product_name||'';$('[data-rp-product-results]').innerHTML='';$('[data-rp-discard]').hidden=true;
+ drawerBaseline={...drawerDraft.body};form.reset();$('[data-rp-product-search]').value=r.product_name||'';$('[data-rp-product-results]').innerHTML='';$('[data-rp-discard]').hidden=true;
  $('#retailPriceDrawerTitle').textContent=r.id?'Edit Product Pricing':'Add Product Pricing';drawer.inert=false;drawer.setAttribute('aria-hidden','false');$('[data-rp-backdrop]').hidden=false;document.body.classList.add('retail-pricing-panel-open');drawerControls();$('[data-rp-product-search]').focus();
  $('[data-rp-history]').textContent=r.id?'Loading history…':'New pricing record; no saved history.';
  if(r.id){const id=r.id;try{const h=await request('history',{query:'&id='+id});if(drawerDraft?.original.id!==id)return;$('[data-rp-history]').innerHTML=h.versions.map(v=>'<details><summary>Version '+esc(v.version_no)+' · '+esc(v.effective_date)+' · '+fmt(v.selling_price_inc_vat)+' · '+esc(v.created_by_name)+'</summary><p>Recorded '+esc(v.created_at)+' · Landed/base '+fmt(v.landed_cost_per_base)+' · Packaging '+fmt(v.packaging_cost_ex_vat)+'</p><pre>'+esc(JSON.stringify(JSON.parse(v.source_json||'{}'),null,2))+'</pre></details>').join('')||'No saved versions.'}catch(e){$('[data-rp-history]').textContent=e.message}}
  if(r.sheet_key){request('sheet-history',{query:'&row_key='+encodeURIComponent(r.sheet_key)}).then(h=>{if(drawerDraft?.original!==r)return;const section=document.createElement('section');section.innerHTML='<h4>Internal worksheet revisions</h4>'+h.events.slice().reverse().map(v=>'<p>Revision '+esc(v.revision)+' · '+esc(v.at)+' · Working price '+fmt(v.body.selling_price_inc_vat)+' · '+esc(v.state)+'</p>').join('');$('[data-rp-history]').append(section);}).catch(e=>toast(e.message,true));}
 }
-function closeDrawer(force=false){if(drawerDraft?.busy)return;if(drawerDirty&&!force){$('[data-rp-discard]').hidden=false;return}if(drawerDraft)drawerDraft.revision++;drawerDraft=null;drawerDirty=false;drawer.inert=true;drawer.setAttribute('aria-hidden','true');$('[data-rp-backdrop]').hidden=true;document.body.classList.remove('retail-pricing-panel-open');returnFocus?.focus()}
+function closeDrawer(force=false){if(drawerDraft?.busy)return;if(drawerHasChanges()&&!force){$('[data-rp-discard]').hidden=false;return}if(drawerDraft)drawerDraft.revision++;drawerDraft=null;drawerBaseline=null;renderSaveSummary();drawer.inert=true;drawer.setAttribute('aria-hidden','true');$('[data-rp-backdrop]').hidden=true;document.body.classList.remove('retail-pricing-panel-open');returnFocus?.focus()}
 if(mode==='pricing'){
  $('[data-rp-product-search]').addEventListener('input',e=>{const q=e.target.value.toLowerCase();$('[data-rp-product-results]').innerHTML=data.products.filter(p=>[p.product_name,p.short_code,p.product_category,p.supplier_references].join(' ').toLowerCase().includes(q)).slice(0,30).map(p=>'<button type="button" data-product="'+p.id+'">'+esc(p.product_name)+' · '+esc(p.short_code)+'</button>').join('')||'No existing products match.'});
- $('[data-rp-product-results]').addEventListener('click',async e=>{const button=e.target.closest('[data-product]');if(!button)return;const p=data.products.find(p=>String(p.id)===button.dataset.product),fresh=freshProduct(p.id);drawerDraft={original:fresh,row:{...fresh},body:bodyFor(fresh),revision:0,error:''};drawerDirty=true;$('[data-rp-product-search]').value=p.product_name;$('[data-rp-product-results]').innerHTML='';await preview(drawerDraft);drawerControls()});
+ $('[data-rp-product-results]').addEventListener('click',async e=>{const button=e.target.closest('[data-product]');if(!button)return;const p=data.products.find(p=>String(p.id)===button.dataset.product),fresh=freshProduct(p.id);drawerDraft={original:fresh,row:{...fresh},body:bodyFor(fresh),revision:0,error:''};$('[data-rp-product-search]').value=p.product_name;$('[data-rp-product-results]').innerHTML='';await preview(drawerDraft);drawerControls()});
  $('[data-rp-website-search]').addEventListener('input',e=>{const q=e.target.value.toLowerCase(),s=form.elements.website_key,v=s.value;s.innerHTML='<option value="">Not matched</option>'+options(data.website.filter(w=>[w.product_name,w.variation_name,w.sku,w.attributes].join(' ').toLowerCase().includes(q)||w.product_id+':'+w.variation_id===v),w=>w.product_id+':'+w.variation_id,w=>[w.product_name,w.variation_name,w.sku,fmt(w.active_price_inc_vat)].join(' · '));s.value=v;themeSelects(drawer)});
- form.addEventListener('input',e=>{if(!drawerDraft||!e.target.name)return;drawerDirty=true;drawerDraft.requestId=null;drawerDraft.body[e.target.name]=e.target.type==='checkbox'?e.target.checked:e.target.value;if(e.target.name==='selling_price_inc_vat')drawerDraft.body.selling_price_source='manual';calculateDraft(drawerDraft);fillDrawer()});
- form.addEventListener('change',async e=>{if(!drawerDraft||!e.target.name)return;const d=drawerDraft;drawerDirty=true;d.requestId=null;d.body[e.target.name]=e.target.type==='checkbox'?e.target.checked:e.target.value;if(e.target.name==='selling_price_inc_vat')d.body.selling_price_source='manual';
+ form.addEventListener('input',e=>{if(!drawerDraft||!e.target.name)return;drawerDraft.requestId=null;drawerDraft.body[e.target.name]=e.target.type==='checkbox'?e.target.checked:e.target.value;if(e.target.name==='selling_price_inc_vat')setWorkingPrice(drawerDraft.body,e.target.value,drawerBaseline);calculateDraft(drawerDraft);fillDrawer()});
+ form.addEventListener('change',async e=>{if(!drawerDraft||!e.target.name)return;const d=drawerDraft;d.requestId=null;d.body[e.target.name]=e.target.type==='checkbox'?e.target.checked:e.target.value;if(e.target.name==='selling_price_inc_vat')setWorkingPrice(d.body,e.target.value,drawerBaseline);
  if(e.target.name==='size_conversion_id'){const existing=await changeSize(d,e.target.value);if(existing){openDrawer(existing);return}}
  else{if(e.target.name==='website_key')d.body.website_confirmed=false;if(e.target.name==='packaging_mode')d.body.packaging_confirmed=false;await preview(d)}
  if(drawerDraft===d)drawerControls();
  });
- form.addEventListener('submit',async e=>{e.preventDefault();const d=drawerDraft;if(!d)return;try{await saveDraft(d);drafts.delete(key(d.original));localRows.delete(key(d.original));drawerDirty=false;closeDrawer(true);await loadPricing();toast('Pricing saved. Website prices unchanged.')}catch(x){d.error=x.message;fillDrawer()}});
+ form.addEventListener('submit',async e=>{e.preventDefault();const d=drawerDraft;if(!d)return;try{await saveDraft(d);drafts.delete(key(d.original));localRows.delete(key(d.original));closeDrawer(true);await loadPricing();toast('Pricing saved. Website prices unchanged.')}catch(x){d.error=x.message;fillDrawer()}});
  $$('[data-rp-close]').forEach(b=>b.onclick=()=>closeDrawer());$('[data-rp-backdrop]').onclick=()=>closeDrawer();$('[data-rp-discard-confirm]').onclick=()=>closeDrawer(true);$('[data-rp-keep]').onclick=()=>{$('[data-rp-discard]').hidden=true};
  document.addEventListener('keydown',e=>{if(drawer.getAttribute('aria-hidden')!=='false')return;if(e.key==='Escape')closeDrawer();if(e.key==='Tab'){const focusable=$$('button,input,select,a[href]',drawer).filter(n=>!n.disabled&&n.getClientRects().length);const first=focusable[0],last=focusable.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}}});
  // Retire the old shared-header entry point; the only primary creation controls live on the sheet.
@@ -435,7 +487,7 @@ if(mode==='pricing'){
  const filters=$('[data-rp-filters]'),applyFilters=()=>{clearTimeout(searchTimer);sheetPage=0;renderPricing()};filters.addEventListener('submit',e=>e.preventDefault());filters.addEventListener('input',e=>{if(e.target.name!=='q')return;clearTimeout(searchTimer);searchTimer=setTimeout(applyFilters,250)});filters.addEventListener('change',e=>{if(e.target.matches('select'))applyFilters()});filters.addEventListener('reset',()=>{clearTimeout(searchTimer);setTimeout(()=>{$$('select',filters).forEach(select=>select.dispatchEvent(new Event('change')));applyFilters()})});
  $('[data-rp-prev]').onclick=()=>{if(sheetPage>0){sheetPage--;renderPricing()}};$('[data-rp-next]').onclick=()=>{if(sheetPage+1<pricingPages().length){sheetPage++;renderPricing()}};
  $('[data-rp-more]').onclick=e=>{const open=filters.classList.toggle('is-expanded');e.currentTarget.setAttribute('aria-expanded',String(open))};
- window.addEventListener('beforeunload',e=>{drafts.forEach(d=>{if(JSON.stringify(d.body)!==d.ack)retainPending(d)});if(pendingCount()||drawerDirty){e.preventDefault();e.returnValue=''}});
+ window.addEventListener('beforeunload',e=>{drafts.forEach(d=>{if(priceSignature(d.body)!==d.ack)retainPending(d)});if(pendingCount()||drawerHasChanges()){e.preventDefault();e.returnValue=''}});
  window.addEventListener('online',()=>drafts.forEach(d=>{d.error='';commitRow(key(d.original),true)}));
  loadPricing();
 }else loadReport();
