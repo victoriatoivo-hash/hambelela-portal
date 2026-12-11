@@ -2,11 +2,11 @@
 import ftplib, hashlib, io, json, os, subprocess, sys, zipfile, ssl, socket, re
 from pathlib import Path
 
-BASELINE = '1638b5172d61a6b370351fb0603c889ca5e571ea'
+BASELINE = '7660b80013957b689eeb3a098568b3a833b2ce9c'
 BASELINES = {}
-FILES = ['assets/js/retail-pricing.js']
+FILES = ['apps/cost-manager/retail-pricing-api.php','shared/cost-workbook-cost-linking.php']
 NEW_FILES = []
-DEPENDENCIES = ['shared/cost-workbook-cost-linking.php', 'apps/cost-manager/retail-pricing-api.php']
+DEPENDENCIES = ['assets/js/retail-pricing.js','shared/cost-workbook-pricing-autosave.php']
 DEPENDENCY_HASHES = {}
 REPORT = 'supplier-variation-link-report.json'
 BACKUP = 'supplier-variation-link-backup.zip'

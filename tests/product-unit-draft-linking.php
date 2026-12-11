@@ -48,3 +48,55 @@ blocked(fn()=>rpl_unit_draft_body($unitBody,['packaging_mode'=>'manual','packagi
 $merged=rpl_unit_draft_body(array_merge($unitBody,['selling_price_inc_vat'=>140]),[],$site,$unitPid);
 check($merged['website_key']==='889002:44','Unit draft can target one specific variation');near($merged['selling_price_inc_vat'],140,'Internal entered price retained');
 echo "Existing unit draft linking: valid zero unit ID, retained packaging/prices, one stable row, conflicts, stale requests, historical/website preservation PASS\n";
+
+// A priced unit already has a permanent retail identity and an immutable price version.
+$beePid=ins($pdo,'cw_cost_products',['product_name'=>'Bee soap silicone mold fixture','normalized_name'=>'beemoldfixture','short_code'=>'BSSFIX','costing_basis'=>'count','base_unit'=>'unit']);
+$beeSource=ins($pdo,'cw_cost_product_sources',['product_id'=>$beePid,'source_type'=>'manual','cost_date'=>'2026-10-01','total_purchased_quantity'=>1,'total_supplier_cost'=>37.74]);
+ins($pdo,'cw_landed_product_costs',['product_id'=>$beePid,'product_source_id'=>$beeSource,'costing_basis'=>'count','base_unit'=>'unit','base_quantity'=>1,'supplier_cost_used'=>37.74,'supplier_cost_per_base'=>37.74,'landed_cost_per_base'=>37.74,'cost_date'=>'2026-10-01','status_key'=>'complete','calculation_hash'=>hash('sha256','bee approved unit fixture')]);
+$beeParent=889011;
+ins($pdo,'cw_product_snapshots',['product_id'=>$beeParent,'variation_id'=>0,'product_name'=>'Honeycomb Bee Silicone Mold fixture','variation_name'=>'','product_type'=>'simple','sync_batch_id'=>$batch,'active_price_inc_vat'=>140,'stock_quantity'=>7]);
+$body=['product_id'=>$beePid,'size_conversion_id'=>0,'selling_price_inc_vat'=>125,'selling_price_source'=>'manual','packaging_mode'=>'manual','packaging_manual_cost'=>2.5,'packaging_confirmed'=>true,'effective_date'=>rpm_today()];
+$body['source_token']=rpm_preview(rpm_sources($pdo),$settings,$body)['source_token'];
+$priced=rps_save($pdo,['row_key'=>'bee-saved-supplier','revision'=>0,'mutation_id'=>bin2hex(random_bytes(16)),'body'=>$body],$settings);
+check($priced['state']==='priced','Fixture has approved pricing');
+$priceId=(int)$priced['body']['id'];
+$input=['product_id'=>$beePid,'website_product_id'=>$beeParent];
+$versions=$pdo->query('SELECT * FROM cw_retail_price_versions ORDER BY id')->fetchAll();
+$snapshots=$pdo->query('SELECT * FROM cw_product_snapshots ORDER BY id')->fetchAll();
+$plan=rpl_preview($pdo,$input,$settings);
+near($plan['rows'][0]['working_price'],125,'Preview uses approved working price');
+check(empty($pdo->query('SELECT woo_product_id FROM cw_retail_prices WHERE id='.$priceId)->fetchColumn()),'Preview leaves the price unlinked');
+$target=['product_id'=>0,'website_origin'=>true,'website_key'=>$beeParent.':0','website_confirmed'=>true,'manual_basis'=>'count','size_conversion_id'=>0,'selling_price_source'=>'manual','selling_price_inc_vat'=>150];
+$draft=rps_save($pdo,['row_key'=>'bee-website-draft','revision'=>0,'mutation_id'=>bin2hex(random_bytes(16)),'body'=>$target],$settings);
+blocked(fn()=>rpl_save($pdo,$input+['confirmed'=>true,'token'=>$plan['token']],$settings),'Conflicting draft accepted');
+$target['selling_price_inc_vat']=125;
+rps_save($pdo,['row_key'=>'bee-website-draft','revision'=>$draft['revision'],'mutation_id'=>bin2hex(random_bytes(16)),'body'=>$target],$settings);
+blocked(fn()=>rpl_save($pdo,$input+['confirmed'=>true,'token'=>$plan['token']],$settings),'Stale preview accepted');
+$plan=rpl_preview($pdo,$input,$settings);
+rpl_save($pdo,$input+['confirmed'=>true,'token'=>$plan['token']],$settings);
+$catalog=rpm_sources($pdo);$rows=rpd_merge(rpd_website_rows(rpm_rows($pdo,$catalog,$settings),$catalog,$settings),rps_list($pdo,$catalog,$settings));
+$beeRows=array_values(array_filter($rows,fn($r)=>(int)($r['product_id']??0)===$beePid||($r['website_key']??'')===$beeParent.':0'));
+check(count($beeRows)===1&&(int)$beeRows[0]['id']===$priceId&&$beeRows[0]['website_key']===$beeParent.':0','Reload returns one linked row with its original identity');
+near($beeRows[0]['selling_price_inc_vat'],125,'Saved price retained');
+near($beeRows[0]['packaging_cost_ex_vat'],2.5,'Manual packaging retained');
+check($versions===$pdo->query('SELECT * FROM cw_retail_price_versions ORDER BY id')->fetchAll(),'Original financial versions preserved');
+check($snapshots===$pdo->query('SELECT * FROM cw_product_snapshots ORDER BY id')->fetchAll(),'Website price and stock preserved');
+echo "Existing approved unit matched in place; stale preview, conflicting price, history and reload checks passed\n";
+
+// Older approved prices can have no worksheet copy.
+$legacyPid=ins($pdo,'cw_cost_products',['product_name'=>'Legacy mold fixture','normalized_name'=>'legacymoldfixture','short_code'=>'LEGMOLD','costing_basis'=>'count','base_unit'=>'unit']);
+$legacySource=ins($pdo,'cw_cost_product_sources',['product_id'=>$legacyPid,'source_type'=>'manual','cost_date'=>'2026-10-01','total_purchased_quantity'=>1,'total_supplier_cost'=>40]);
+ins($pdo,'cw_landed_product_costs',['product_id'=>$legacyPid,'product_source_id'=>$legacySource,'costing_basis'=>'count','base_unit'=>'unit','base_quantity'=>1,'supplier_cost_used'=>40,'supplier_cost_per_base'=>40,'landed_cost_per_base'=>40,'cost_date'=>'2026-10-01','status_key'=>'complete','calculation_hash'=>hash('sha256','legacy approved unit fixture')]);
+ins($pdo,'cw_product_snapshots',['product_id'=>889012,'variation_id'=>0,'product_name'=>'Legacy mold website','variation_name'=>'','product_type'=>'simple','sync_batch_id'=>$batch,'active_price_inc_vat'=>160,'stock_quantity'=>6]);
+$legacyBody=array_merge($body,['product_id'=>$legacyPid,'size_conversion_id'=>0,'request_id'=>bin2hex(random_bytes(16))]);
+$legacyBody['source_token']=rpm_preview(rpm_sources($pdo),$settings,$legacyBody)['source_token'];
+$legacy=rpm_save($pdo,$legacyBody,$settings);
+$in=['product_id'=>$legacyPid,'website_product_id'=>889012];
+$plan=rpl_preview($pdo,$in,$settings);
+near($plan['rows'][0]['working_price'],125,'Legacy approved price takes precedence over website retail');
+rpl_save($pdo,$in+['confirmed'=>true,'token'=>$plan['token']],$settings);
+$s=rpm_sources($pdo);$rows=rpd_website_rows(rpm_rows($pdo,$s,$settings),$s,$settings);
+$found=array_values(array_filter($rows,fn($r)=>($r['website_key']??'')==='889012:0'));
+check(count($found)===1&&(int)$found[0]['id']===$legacy['id']&&(int)$found[0]['size_conversion_id']===0,'Unit size and original price ID retained without a duplicate proposal');
+near($found[0]['packaging_cost_ex_vat'],2.5,'Legacy packaging retained');
+echo "Approved price without a worksheet copy passed\n";

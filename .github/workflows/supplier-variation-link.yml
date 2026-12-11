@@ -1,8 +1,8 @@
-name: Pricing worksheet autosave correction
+name: Reuse approved one-unit pricing when matching products
 # Validate matching responses before rendering a preview or confirming success.
 on:
   push:
-    branches: [codex/pricing-pending-save-fix]
+    branches: [codex/pricing-match-existing-unit]
     paths: [.github/workflows/supplier-variation-link.yml]
 permissions:
   contents: read

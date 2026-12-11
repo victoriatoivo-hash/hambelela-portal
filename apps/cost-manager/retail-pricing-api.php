@@ -78,7 +78,7 @@ try{$pdo=db();cw_install_schema($pdo);$action=(string)($_GET['action']??'bootstr
   if($action==='cost-link-save')rp_reply(rpl_save($pdo,rp_body(),$settings));
   if($action==='cost-unlink-save')rp_reply(rpl_unlink($pdo,rp_body(),$settings));
   if($action==='cost-unlink-preview'){$plan=rpl_unlink_preview($pdo,rp_body(),$settings);unset($plan['product'],$plan['prices'],$plan['drafts'],$plan['retained_bodies']);rp_reply($plan);}
-  $plan=rpl_preview($pdo,rp_body(),$settings);unset($plan['drafts']);rp_reply($plan);
+  $plan=rpl_preview($pdo,rp_body(),$settings);unset($plan['drafts'],$plan['unit_moves'],$plan['unit_archives'],$plan['approved_price_id']);rp_reply($plan);
  }
  if($action==='sheet-history'){rps_install($pdo);$q=$pdo->prepare('SELECT history_json FROM cw_retail_sheet_drafts WHERE owner_id=? AND row_key=?');$q->execute([rp_user()['id'],(string)($_GET['row_key']??'')]);rp_reply(['ok'=>true,'events'=>json_decode((string)($q->fetchColumn()?:'[]'),true)?:[]]);}
  if($action==='preview'){rp_reply(['ok'=>true,'row'=>rpm_preview(rpm_sources($pdo),$settings,rp_body())]);}
