@@ -72,8 +72,10 @@ function rpl_unit_draft_body(array $source,array $target,array $site,int $pid,in
 }
 function rpl_preview(PDO $pdo,array $input,array $settings,?array $sources=null): array {
     $pid=(int)($input['product_id']??0);$parent=(int)($input['website_product_id']??0);$variation=rpl_variation($input);$s=$sources??rpm_sources($pdo);$p=rpm_find($s['products'],'id',$pid);
+    if(isset($p['piece_item']))throw new DomainException('Use Pack sizes in Supplier Costs to verify this variation.');
     if(!$p||!$p['landed_cost_id'])throw new DomainException('Choose a supplier product with an approved cost source.');
     $sites=array_values(array_filter($s['website'],function($w)use($parent,$variation){return rpl_in_scope($parent,$variation,(int)$w['product_id'],(int)$w['variation_id']);}));
+    foreach($sites as $site)if(!empty($site['pack_reserved']))throw new DomainException('This variation already has a pack mapping.');
     if(!$parent||!$sites)throw new DomainException('Choose a product from the latest website catalogue.');
     if(!empty($p['woo_product_id']) && ((int)$p['woo_product_id']!==$parent || (int)($p['woo_variation_id']??0)!==$variation))throw new DomainException('This supplier product already has a different website identity. Remove its current link before changing the linked variation or scope.');
     foreach($s['products'] as $other)if((int)$other['id']!==$pid && (int)($other['woo_product_id']??0)===$parent && (!$variation || empty($other['woo_variation_id']) || (int)$other['woo_variation_id']===$variation))throw new DomainException('The selected website variation or product already uses another supplier cost. Review its existing link first.');

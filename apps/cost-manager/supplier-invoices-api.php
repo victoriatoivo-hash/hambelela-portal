@@ -8,6 +8,7 @@ require_once BASE_PATH.'/shared/cost-workbook-supplier-sheet.php';
 require_once BASE_PATH.'/shared/cost-workbook-invoice-recovery.php';
 require_once BASE_PATH.'/shared/openai-extractor.php';
 require_once BASE_PATH.'/shared/pdf-extractor.php';
+require_once BASE_PATH.'/shared/cost-workbook-pieces.php';
 require_role('owner_admin');
 header('Content-Type: application/json; charset=utf-8');
 
@@ -24,6 +25,12 @@ function si_line_status(array $line):string{if((float)($line['quantity']??0)<=0)
 
 try{
  $pdo=db();cw_install_schema($pdo);$action=(string)($_GET['action']??'list');if(in_array($action,['upload','save','inline','archive-products','delete-products','export'],true)&&$_SERVER['REQUEST_METHOD']!=='POST')si_reply(['error'=>'Use POST for this action.'],405);if($_SERVER['REQUEST_METHOD']!=='GET')cw_require_csrf();
+ if($action==='pack-config'){
+  if($_SERVER['REQUEST_METHOD']!=='POST')si_reply(['error'=>'POST required'],405);
+  cw_require_admin();
+  piece_configure($pdo,si_body());
+  si_reply(['ok'=>true]);
+ }
  if(in_array($action,['list','selection'],true)){
   $today=(new DateTimeImmutable('now',new DateTimeZone('Africa/Windhoek')))->format('Y-m-d');
   // Select the current approved source BEFORE applying date/supplier filters.
@@ -44,6 +51,7 @@ try{
   $stats['attention']=(int)($stats['attention']??0)+(int)$pdo->query("SELECT COUNT(DISTINCT COALESCE(CONCAT('product:',l.cost_product_id),CONCAT('line:',l.product_description))) FROM cw_supplier_invoice_lines l JOIN cw_supplier_invoices i ON i.id=l.supplier_invoice_id WHERE l.active=1 AND (i.approval_status='draft' OR (i.approval_status='approved' AND l.review_status='needs_review' AND l.item_type<>'additional_cost' AND NOT EXISTS(SELECT 1 FROM cw_cost_product_sources s WHERE s.supplier_invoice_line_id=l.id)))")->fetchColumn();
   $stats['pending']=(int)$pdo->query("SELECT COUNT(*) FROM cw_supplier_invoices i WHERE approval_status='draft' OR (approval_status='approved' AND ".si_recovery_pending_sql().")")->fetchColumn();
   $suppliers=$pdo->query('SELECT id,name,supplier_type FROM cw_suppliers WHERE active=1 ORDER BY name')->fetchAll();
+  piece_supplier_rows($pdo,$rows);
   si_reply(['rows'=>$rows,'total'=>$total,'offset'=>$offset,'has_more'=>$offset+count($rows)<$total,'summary'=>$stats,'suppliers'=>$suppliers]);
  }
  if($action==='product-options'){

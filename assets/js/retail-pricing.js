@@ -62,7 +62,9 @@ const pageSize=50,packagingOptionsCache=new Map(),categoryTextCache=new Map();le
 const categoryText=value=>{const raw=String(value||'');if(!categoryTextCache.has(raw)){const text=document.createElement('textarea');text.innerHTML=raw.replace(/</g,'&lt;').replace(/>/g,'&gt;');categoryTextCache.set(raw,text.value.trim())}return categoryTextCache.get(raw)};
 const categoryNames=value=>categoryText(value).split(',').map(v=>v.trim()).filter(Boolean);
 const localDate=()=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Windhoek',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(p=>[p.type,p.value]));return p.year+'-'+p.month+'-'+p.day};
-function sizesFor(pid){const p=data.products.find(p=>num(p.id)===num(pid));if(!p)return data.sizes;const sizes=data.sizes.filter(s=>s.measurement_type===p.costing_basis||(p.costing_basis==='ready_made'&&s.measurement_type==='count'));if(['count','ready_made'].includes(p.costing_basis)&&!sizes.some(s=>num(s.id)===0))sizes.unshift({id:0,label:'1 unit'});return sizes}
+function sizesFor(pid){const p=data.products.find(p=>num(p.id)===num(pid));if(!p)return data.sizes;
+ if(p.piece_item)return Object.values(p.piece_packs).map(pack=>({id:pack.size_id,label:pack.pieces+' × '+p.base_unit,measurement_type:'count'}));
+ const sizes=data.sizes.filter(s=>s.measurement_type===p.costing_basis||(p.costing_basis==='ready_made'&&s.measurement_type==='count'));if(['count','ready_made'].includes(p.costing_basis)&&!sizes.some(s=>num(s.id)===0))sizes.unshift({id:0,label:'1 unit'});return sizes}
 const options=(rows,value,label)=>rows.map(r=>'<option value="'+esc(value(r))+'">'+esc(label(r))+'</option>').join('');
 const attributeLabel=value=>{try{const a=JSON.parse(value||'[]');return Array.isArray(a)?a.map(v=>[v.name,v.option].filter(Boolean).join(': ')).join(', '):''}catch{return String(value||'')}};
 const websiteOptions=()=>'<option value="">Not matched</option>'+options(data.website,w=>w.product_id+':'+w.variation_id,w=>[w.product_name,w.variation_name,w.sku,attributeLabel(w.attributes),fmt(w.active_price_inc_vat)].filter(Boolean).join(' · '));
@@ -345,7 +347,18 @@ function addSheetRow(pid=0,template=null){const manual=template?.manual_name?{ma
 function showExisting(r){closeCellEditor();let tr=rowElement(key(r));if(!tr){$('[data-rp-rows]').insertAdjacentHTML('beforeend',rowHTML(r));tr=rowElement(key(r))}const input=$('[data-field="selling_price_inc_vat"]',tr);input.focus();toast('Existing product-size record selected. No duplicate created.')}
 function decorateCostLink(tr,r){
  const cell=$('[data-source-cell]',tr);if(!cell||!r)return;
- $('[data-link-supplier]',cell)?.remove();const button=document.createElement('button');button.type='button';button.className='rp-cost-link-button';button.dataset.linkSupplier='';
+ $('[data-piece-note]',cell)?.remove();
+ if(r.piece_basis){
+  const note=document.createElement('small'),basis=r.piece_basis;
+  note.dataset.pieceNote='';
+  note.textContent=basis.invoice+' · '+basis.purchased+' × '+basis.multiplier+' · '+basis.received+' received · N$'+Number(basis.per_piece).toFixed(6)+' / '+basis.piece+(r.conversion_base_value?' × '+r.conversion_base_value:'');
+  const counts=Object.entries(r.pack_availability||{}).map(([location,count])=>'Location '+location+' · '+count+' packs');
+  note.textContent+=' · '+basis.stock_mode+' · '+(counts.join(', ')||'Awaiting stock count');
+  cell.append(note);
+ }
+ $('[data-link-supplier]',cell)?.remove();
+ if(r.piece_basis)return;
+ const button=document.createElement('button');button.type='button';button.className='rp-cost-link-button';button.dataset.linkSupplier='';
  button.textContent=r.website_key?(num(r.product_id)?'Correct / Remove Supplier Link':'Link Supplier Cost'):'Link Website Product';cell.append(button);
  let flags=$('[data-cost-flags]',tr);if(!flags){flags=document.createElement('small');flags.dataset.costFlags='';$('.retail-pricing__status',tr).parentElement.append(flags);}
  flags.textContent=[r.website_key?'Website Linked':'Website Not Linked',num(r.product_id)?(r.product_cost_per_unit==null?'Supplier Linked · Size/Cost Review':'Supplier Cost Linked'):'Supplier Cost Missing',r.packaging_cost_ex_vat==null?'Packaging Missing':'Packaging Linked'].join(' · ');

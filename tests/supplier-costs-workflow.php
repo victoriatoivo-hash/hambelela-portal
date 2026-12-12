@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../shared/cost-workbook-pieces.php';
 define('BASE_PATH',dirname(__DIR__));
 function current_user(): array { return ['id'=>91,'name'=>'Costing test owner']; }
 require BASE_PATH.'/shared/cost-workbook.php';

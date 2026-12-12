@@ -47,3 +47,9 @@
 #costWorkbook[data-page="supplier-invoices"] .si-toast{position:fixed;bottom:24px;right:24px;z-index:1300;padding:12px 18px;border:1px solid #E4E6DC;border-radius:10px;background:white;animation:cwCostEnter .2s ease}
 @media(max-width:900px){#costWorkbook[data-page="supplier-invoices"] .supplier-invoices__summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:767px){#costWorkbook[data-page="supplier-invoices"] .si-bulk-toolbar{left:12px;right:12px;transform:none;flex-wrap:wrap;bottom:calc(80px + env(safe-area-inset-bottom,0px))}}
+.si-pack-editor {border:1px solid #dfe5d5;border-radius:14px;max-width:min(92vw,32rem);padding:1.3rem;color:#344428}
+.si-pack-editor::backdrop {background:#24311f66}
+.si-pack-editor label,.si-pack-editor output {display:block;margin:.6rem 0;font-size:.875rem}
+.si-pack-editor input:not([type=checkbox]),.si-pack-editor select {display:block;width:100%;box-sizing:border-box;padding:.5rem;border:1px solid #dfe5d5;border-radius:.5rem;font:inherit}
+.si-pack-editor [role=alert] {color:#a31922}
+.si-landed-cost small {display:block;white-space:normal}

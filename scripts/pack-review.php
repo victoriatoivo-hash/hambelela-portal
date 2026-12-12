@@ -26,7 +26,7 @@ function pack_evidence(PDO $db,array $report):array {
     $result=[];
     foreach($report['sources'] as $row){
         if(!in_array($row['short_code'],['GCP001','BDR001'],true))continue;
-        $pid=(int)$row['id'];$parent=(int)$row['woo_product_id'];
+        $pid=(int)$row['id'];$parent=(int)($row['woo_product_id']?:($row['short_code']==='GCP001'?34411:33898));
         $source=(int)$row['source_id'];
         $product=$db->query("SELECT * FROM cw_cost_products WHERE id=$pid")->fetch();
         $drafts=$db->query("SELECT * FROM cw_retail_sheet_drafts WHERE active=1 AND (JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.product_id'))='$pid' OR JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.website_key')) LIKE '$parent:%')")->fetchAll();
@@ -43,4 +43,9 @@ function pack_evidence(PDO $db,array $report):array {
         $result[$row['short_code']]=compact('product','drafts','prices','costs','live');
     }
     return $result;
+}
+
+if(PHP_SAPI==='cli'&&realpath($_SERVER['SCRIPT_FILENAME'])===__FILE__){
+    require_once dirname(__DIR__).'/shared/database.php';
+    echo json_encode(pack_review(db()),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR),PHP_EOL;
 }

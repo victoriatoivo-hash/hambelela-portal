@@ -57,6 +57,16 @@ function rps_save(PDO $pdo,array $input,array $settings):array {
         $sources=rpm_sources($pdo);
         $parent=(int)explode(':',(string)($body['website_key']??''))[0];$source=rpm_find($sources['products'],'id',$body['product_id']??0);
         if($source&&(!empty($sources['unlinked'][$parent])||!empty($sources['unlinked_variations'][$body['website_key']??'']))&&((int)($source['woo_product_id']??0)!==$parent||(!empty($source['woo_variation_id'])&&$parent.':'.$source['woo_variation_id']!==($body['website_key']??''))))throw new DomainException('The supplier link was removed. Reload and confirm the correct link before saving.');
+        if(empty($input['archive'])){
+            $keyToSave=$body['website_key']??'';
+            $mapping=$source['piece_packs'][$keyToSave]??null;
+            if(isset($source['piece_item'])&&(!$mapping||(string)$mapping['size_id']!==(string)($body['size_conversion_id']??'')))
+                throw new DomainException('Select the verified retail pack before saving.');
+            foreach($sources['website'] as $site){
+                if(!empty($site['pack_reserved'])&&$site['product_id'].':'.$site['variation_id']===$keyToSave&&!$mapping)
+                    throw new DomainException('This website pack requires its verified stock item.');
+            }
+        }
         $currentWebsite=false;foreach($sources['website'] as $site)if($site['product_id'].':'.$site['variation_id']===($body['website_key']??''))$currentWebsite=true;
         if($currentWebsite&&empty($input['archive']))foreach($sources['products'] as $linked){if(!empty($linked['woo_product_id']) && (int)$linked['woo_product_id']===(int)explode(':',$body['website_key'])[0] && (empty($linked['woo_variation_id'])||$linked['woo_product_id'].':'.$linked['woo_variation_id']===$body['website_key']) && (int)($body['product_id']??0)!==(int)$linked['id'])throw new DomainException('This website product or variation now has a supplier-cost link. Reload the sheet before saving; your edits are retained.');}
         $body=rpm_website_defaults($sources,$body);

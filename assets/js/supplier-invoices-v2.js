@@ -18,7 +18,54 @@ function error(message){one('[data-si-warnings]').textContent=message;}
 function filterQuery(){return new URLSearchParams(new FormData(filters)).toString();}
 function selection(){one('[data-si-bulk]').hidden=!selected.size;one('[data-si-selected-count]').textContent=selected.size+' Products Selected';one('[data-si-select-all]').checked=total>0&&selected.size===total;all('[data-select]').forEach(el=>{el.checked=selected.has(Number(el.dataset.select));});}
 function field(r,key,value){return '<button type="button" class="si-inline-value" data-inline="'+key+'" data-product="'+r.product_id+'">'+escape(value||'—')+'</button>';}
-function rowMarkup(r){return '<tr data-row="'+r.product_id+'"><td><input type="checkbox" class="si-checkbox" data-select="'+r.product_id+'" aria-label="Select '+escape(r.product_name)+'"></td><td>'+field(r,'invoice_date',date(r.invoice_date))+'</td><td>'+date(r.uploaded_at)+'</td><td>'+field(r,'supplier_name',r.supplier_name)+'</td><td>'+field(r,'supplier_type',r.supplier_type)+'</td><td>'+field(r,'invoice_number',r.invoice_number)+'</td><td class="si-product-name">'+field(r,'product_name',r.product_name)+'</td><td>'+field(r,'short_code',r.woo_sku||r.short_code)+'</td><td>'+field(r,'product_category',r.product_category)+'</td><td class="is-number">'+field(r,'quantity',r.purchase_quantity||r.quantity)+'</td><td>'+field(r,'purchase_unit',r.purchase_unit||'—')+'</td><td class="is-number">'+field(r,'line_subtotal',cash(r.supplier_cost_per_base)+' / '+r.base_unit)+'</td><td class="is-number">'+field(r,'transport_cost_per_base',cash(r.transport_cost_per_base)+' / '+r.base_unit)+'</td><td class="is-number si-landed-cost">'+cash(r.landed_cost_per_base)+' / '+escape(r.base_unit)+'</td><td><span class="si-status '+(r.status_key==='complete'?'is-ready':'is-review')+'">'+escape(statuses[r.status_key]||r.status_key)+'</span></td><td><div class="si-header-actions"><button type="button" class="si-btn" data-review="'+(r.supplier_invoice_id||'')+'" aria-label="Edit purchase for '+escape(r.product_name)+'">Edit</button><button type="button" class="si-btn" data-history="'+r.product_id+'">History</button></div></td></tr>';}
+function packButton(row){
+ if(!row.can_configure_pack)return '';
+ const basis=row.piece_basis;
+ const summary=basis?'<small>'+escape(basis.invoice)+' · '+basis.purchased+' × '+basis.multiplier+' · '+basis.received+' received · N$'+Number(basis.per_piece).toFixed(6)+' / '+escape(basis.piece)+'</small>':'';
+ return summary+'<button type="button" class="si-btn" data-pack-config="'+row.product_id+'">Pack sizes</button>';
+}
+root.addEventListener('click',event=>{
+ const button=event.target.closest('[data-pack-config]');
+ if(!button)return;
+ const row=entries.find(r=>String(r.product_id)===button.dataset.packConfig);
+ const dialog=document.createElement('dialog');
+ dialog.className='si-pack-editor';
+ dialog.innerHTML=`<form class="supplier-invoices"><h2>Pack sizes</h2>
+ <p></p><label>Base unit <input required name="piece" placeholder="capsule"></label>
+ <label>Material and specification <input required name="specification"></label>
+ <label>Pieces per supplier pack (1 for loose) <input required name="multiplier" type="number" min="1"></label>
+ <label>Received pieces <input required name="received" type="number" min="1"></label>
+ <label>Stock mode <select name="stock_mode" required><option value="">Choose mode</option><option value="shared">Shared loose pieces</option><option value="prepacked">Prepacked</option></select></label>
+ <fieldset><legend>Optional verified retail pack</legend>
+ <label>Website product ID and variation ID <input name="website_key" placeholder="123:456"></label>
+ <label>Exact SKU <input name="sku"></label><label>Pieces per retail pack <input type="number" min="1" name="pieces"></label>
+ <label>Confirm matching specification <input name="verified_spec"></label></fieldset>
+ <output></output>
+ <label><input type="checkbox" required name="verified"> I verified the receipt and any selected retail pack.</label>
+ <p role="alert"></p><button class="si-btn" type="button">Cancel</button> <button class="si-btn" type="submit">Save conversion</button></form>`;
+ document.body.append(dialog);
+ const editor=dialog.querySelector('form');
+ editor.querySelector('p').textContent=[row.product_name,row.invoice_number,Number(row.purchase_quantity||row.quantity)+' purchased'].join(' · ');
+ if(row.piece_basis)for(const key of ['piece','specification','multiplier','received','stock_mode'])editor.elements[key].value=row.piece_basis[key];
+ function estimate(){
+  const f=editor.elements,received=Number(f.received.value),pieces=Number(f.pieces.value);
+  const rate=(Number(row.supplier_cost_used)+Number(row.transport_cost_used))/received;
+  editor.querySelector('output').textContent=received>0?'N$'+rate.toFixed(6)+' per piece'+(pieces>0?' · '+cash(rate*pieces)+' before packaging':''):'';
+ }
+ editor.oninput=estimate;estimate();
+ editor.querySelector('button').onclick=()=>dialog.close();
+ dialog.onclose=()=>dialog.remove();
+ editor.onsubmit=async e=>{
+  e.preventDefault();
+  const submit=editor.querySelector('[type="submit"]');submit.disabled=true;
+  try{
+   await request('pack-config',{...Object.fromEntries(new FormData(editor)),product_id:row.product_id,source_id:row.product_source_id,cost_id:row.id});
+   dialog.close();await load();toast('Conversion saved. Stock requires separate reconciliation.');
+  }catch(error){editor.querySelector('[role="alert"]').textContent=error.message;submit.disabled=false}
+ };
+ dialog.showModal();
+});
+function rowMarkup(r){return '<tr data-row="'+r.product_id+'"><td><input type="checkbox" class="si-checkbox" data-select="'+r.product_id+'" aria-label="Select '+escape(r.product_name)+'"></td><td>'+field(r,'invoice_date',date(r.invoice_date))+'</td><td>'+date(r.uploaded_at)+'</td><td>'+field(r,'supplier_name',r.supplier_name)+'</td><td>'+field(r,'supplier_type',r.supplier_type)+'</td><td>'+field(r,'invoice_number',r.invoice_number)+'</td><td class="si-product-name">'+field(r,'product_name',r.product_name)+'</td><td>'+field(r,'short_code',r.woo_sku||r.short_code)+'</td><td>'+field(r,'product_category',r.product_category)+'</td><td class="is-number">'+field(r,'quantity',r.purchase_quantity||r.quantity)+'</td><td>'+field(r,'purchase_unit',r.purchase_unit||'—')+'</td><td class="is-number">'+field(r,'line_subtotal',cash(r.supplier_cost_per_base)+' / '+r.base_unit)+'</td><td class="is-number">'+field(r,'transport_cost_per_base',cash(r.transport_cost_per_base)+' / '+r.base_unit)+'</td><td class="is-number si-landed-cost">'+cash(r.landed_cost_per_base)+' / '+escape(r.base_unit)+packButton(r)+'</td><td><span class="si-status '+(r.status_key==='complete'?'is-ready':'is-review')+'">'+escape(statuses[r.status_key]||r.status_key)+'</span></td><td><div class="si-header-actions"><button type="button" class="si-btn" data-review="'+(r.supplier_invoice_id||'')+'" aria-label="Edit purchase for '+escape(r.product_name)+'">Edit</button><button type="button" class="si-btn" data-history="'+r.product_id+'">History</button></div></td></tr>';}
 function render(){
  const spacer=n=>n?'<tr aria-hidden="true"><td colspan="16" style="height:'+n*42+'px;padding:0;border:0"></td></tr>':'';
  tbody.innerHTML=spacer(offset)+entries.map(rowMarkup).join('')+spacer(Math.max(0,total-offset-entries.length));
