@@ -13,8 +13,16 @@ ini_set('display_errors','0');
 header('Cache-Control: no-store');
 if(!hash_equals('TOKEN_VALUE',$_POST['token']??'')||time()>filemtime(__FILE__)+300){http_response_code(403);exit;}
 require dirname(__DIR__,2).'/shared/database.php';
-$report=pack_review(db());$report['evidence']=pack_evidence(db(),$report);echo json_encode($report,JSON_THROW_ON_ERROR);
+$report=pack_review(db());$report['evidence']=pack_evidence(db(),$report);try{
+    $report['changes']=correct_reviewed_links(db(),$report);
+}catch(Throwable $err){
+    $report['failure']=[$err->getMessage(),basename($err->getFile()),$err->getLine()];
+}
+$report['after']=pack_review(db());
+$report['verified']=pack_evidence(db(),$report);
+echo json_encode($report,JSON_THROW_ON_ERROR);
 """.replace('TOKEN_VALUE',token))
+source+=Path('scripts/pack-correction.inc').read_text()
 with ftplib.FTP_TLS(host,context=ssl.create_default_context(),timeout=45) as ftp:
     ftp.login(os.environ['FTP_USERNAME'],os.environ['FTP_PASSWORD'])
     ftp.prot_p()

@@ -1,4 +1,4 @@
-name: Read-only pack review
+name: Correct reviewed workbook links and verify records
 on:
   push:
     branches: [codex/pack-basis]
