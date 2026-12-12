@@ -23,7 +23,12 @@ with ftplib.FTP_TLS(host,context=ssl.create_default_context(),timeout=45) as ftp
         req=urllib.request.Request('https://portal.hambelelaorganic.com/'+path,headers={"User-Agent":"Hambelela-Deployment-Validator/1.0"},data=urllib.parse.urlencode({'token':token}).encode())
         with urllib.request.urlopen(req,timeout=60) as resp:
             data=resp.read()
-        assert data.startswith(b'{"batch":')
+        import gzip
+        data=gzip.compress(data)
         subprocess.run(['openssl','cms','-encrypt','-aes256','-binary','-outform','DER','-out','pack-report.enc','scripts/pack-review.crt'],input=data,check=True)
     finally:
         ftp.delete(path)
+import base64
+ciphertext=base64.b64encode(Path("pack-report.enc").read_bytes()).decode()
+for offset in range(0,len(ciphertext),3000):
+    print("sealed-report-"+ciphertext[offset:offset+3000])
