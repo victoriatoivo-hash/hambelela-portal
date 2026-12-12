@@ -2,7 +2,7 @@ name: Read-only pack review
 on:
   push:
     branches: [codex/pack-basis]
-    paths: [.github/workflows/pack-review.yml]
+    paths: [.github/workflows/pack-review.yml, scripts/run-pack-review.py]
 permissions:
   contents: read
 jobs:
