@@ -1,4 +1,4 @@
-name: Correct reviewed workbook links and verify records
+name: Verify workbook corrections on the portal PHP version
 on:
   push:
     branches: [codex/pack-basis]

@@ -14,8 +14,8 @@ function correct_reviewed_links(PDO $db,array $report):array {
         if(empty($e['product']['woo_product_id']))continue;
         $live=$e['live'][0]??[];
         if((int)($live['id']??0)!==$parent)throw new Exception('Store changed');
-        if($code==='GCP001'&&(!str_contains($live['description'],'HPMC')||!str_contains($live['description'],'50 capsules')||(float)$live['price']!==48.0))throw new Exception('Specification changed');
-        if($code==='BDR001'&&(!str_contains($live['description'],'10 rods per pack')||count($e['live'])!==3||array_diff(['Wooden','Black'],array_column($e['live'],'name'))))throw new Exception('Variants changed');
+        if($code==='GCP001'&&(strpos($live['description'],'HPMC')===false||strpos($live['description'],'50 capsules')===false||(float)$live['price']!==48.0))throw new Exception('Specification changed');
+        if($code==='BDR001'&&(strpos($live['description'],'10 rods per pack')===false||count($e['live'])!==3||array_diff(['Wooden','Black'],array_column($e['live'],'name'))))throw new Exception('Variants changed');
         $input=['product_id'=>$pid,'website_product_id'=>$parent,'website_variation_id'=>0];
         $plan=rpl_unlink_preview($db,$input,$settings);
         if($plan['product']['short_code']!==$code||$plan['product']['updated_at']!==$updated||$plan['prices']||count($plan['drafts'])!==($code==='GCP001'?1:0))throw new Exception('Recheck backup');
