@@ -20,3 +20,27 @@ function pack_review(PDO $db):array {
         return compact('batch','sources','sites','prices','drafts');
     }finally{$db->exec('ROLLBACK');}
 }
+
+function pack_evidence(PDO $db,array $report):array {
+    require_once dirname(__DIR__,2).'/shared/woocommerce.php';
+    $result=[];
+    foreach($report['sources'] as $row){
+        if(!in_array($row['short_code'],['GCP001','BDR001'],true))continue;
+        $pid=(int)$row['id'];$parent=(int)$row['woo_product_id'];
+        $source=(int)$row['source_id'];
+        $product=$db->query("SELECT * FROM cw_cost_products WHERE id=$pid")->fetch();
+        $drafts=$db->query("SELECT * FROM cw_retail_sheet_drafts WHERE active=1 AND (JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.product_id'))='$pid' OR JSON_UNQUOTE(JSON_EXTRACT(payload_json,'$.website_key')) LIKE '$parent:%')")->fetchAll();
+        $prices=$db->query("SELECT * FROM cw_retail_prices WHERE active=1 AND (product_id=$pid OR woo_product_id=$parent)")->fetchAll();
+        $costs=$db->query("SELECT * FROM cw_landed_product_costs WHERE product_source_id=$source")->fetchAll();
+        $live=[];
+        if($parent){
+            try{
+                $items=[wc_get('products/'.$parent)];
+                if(($items[0]['type']??'')==='variable')$items=array_merge($items,wc_get('products/'.$parent.'/variations',['per_page'=>100]));
+                foreach($items as $item)$live[]=array_intersect_key($item,array_flip(['id','name','type','description','short_description','sku','stock_quantity','manage_stock','price','regular_price','sale_price','attributes','permalink']));
+            }catch(Throwable $e){$live=['error'=>'Store read unavailable'];}
+        }
+        $result[$row['short_code']]=compact('product','drafts','prices','costs','live');
+    }
+    return $result;
+}
