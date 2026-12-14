@@ -8,39 +8,48 @@ function studio_customer(array $i,array $t): bool {
     if(!$job)return false;
     $batches=array_column($s['batches'],null,'id');
     $labels=['Packed in China','Departed China','Arrived in South Africa','Departed South Africa','Arrived in Namibia','Customs cleared','Ready for collection'];
-    $print=function($title,$time){
-        if(!$time)return;
-        echo '<li><small>'.h(mt_display(substr($time,0,10))).(strlen($time)>10?' · '.h(substr($time,11,5)).' CAT':'').'</small><strong>'.h($title).'</strong></li>';
+    $add=function(array &$events,$title,$time){
+        if($time)$events[]=['title'=>$title,'day'=>substr($time,0,10),'clock'=>substr($time,11,5)];
     };
-    echo '<section class="miv-card studioHistory"><h3>Tracking history</h3><ol class="mt-timeline mt-confirmed-timeline">';
-    $print('Payment confirmed',$t['paid_on']);
-    $print('Order placed',$job['ordered']);
-    echo '</ol></section>';
+    $cards=[];
     foreach($job['parcels'] as $n=>$p){
-        $batch=$batches[$p['batch']]??null;
-        $dates=$p['dates']??$batch['dates']??[];
-        $route=isset($p['dates'])?$p:$batch;
-        echo '<section class="miv-card studioHistory"><h3>Parcel '.($n+1).'</h3><ol class="mt-timeline mt-confirmed-timeline">';
-        $print('Received at China warehouse',$p['at']);
+        // A held parcel follows its own dates, even while assigned to a batch.
+        $batch=isset($p['dates'])?null:($batches[$p['batch']]??null);
+        $route=$batch??$p;
+        $dates=$route['dates']??[];
+        $events=$items=$estimates=[];
+        foreach($p['qty'] as $k=>$qty){
+            if($qty>0&&isset($i['items'][$k]['name']))$items[]=[$qty,$i['items'][$k]['name']];
+        }
+        $add($events,'Received at China warehouse',$p['at']);
         foreach($labels as $k=>$label){
-            $print($label,$dates[$k]??null);
+            $add($events,$label,$dates[$k]??null);
             if($k===2){
                 foreach(['warehouse_sa','still_warehouse_sa','awaiting_collection_sa'] as $key)
-                    $print(mt_label($key),$route['saEvents'][$key]['at']??null);
-                $print('Collected in South Africa',$route['saCollection']??null);
+                    $add($events,mt_label($key),$route['saEvents'][$key]['at']??null);
+                $add($events,'Collected in South Africa',$route['saCollection']??null);
             }
         }
-        if(isset($p['handover']))$print($p['handover']['type']==='Collected'?'Collected':'Delivered',$p['handover']['at']);
-        echo '</ol>';
+        $done=!empty($p['handover']['at']);
+        if($done)$add($events,$p['handover']['type']==='Collected'?'Collected':'Delivered',$p['handover']['at']);
         $pickup=$route['saEvents']['awaiting_collection_sa']['estimate']??null;
-        if($pickup&&empty($route['saCollection'])&&empty($dates[3]))
-            echo '<div class="mt-customer-eta"><small>Estimated collection in South Africa</small><strong>'.h(mt_display(substr($pickup,0,10)).' · '.substr($pickup,11,5)).' CAT</strong></div>';
-        if($batch&&!isset($p['dates'])&&empty($dates[4])){
+        if(!$done&&$pickup&&empty($route['saCollection'])&&empty($dates[3]))
+            $estimates['Estimated collection in South Africa']=$pickup;
+        if(!$done&&$batch&&empty($dates[4])){
             $eta=empty($dates[1])?'departure':(empty($dates[2])?'sa':'na');
-            echo '<div class="mt-customer-eta"><small>'.['departure'=>'Expected dispatch','sa'=>'Expected in South Africa','na'=>'Expected in Namibia'][$eta].'</small><strong>'.h(mt_display(substr($batch[$eta],0,10))).'</strong></div>';
+            $label=['departure'=>'Expected dispatch','sa'=>'Expected in South Africa','na'=>'Expected in Namibia'][$eta];
+            $estimates[$label]=$batch[$eta];
         }
-        echo '</section>';
+        $cards[]=['number'=>$n+1,'status'=>end($events)['title'],'items'=>$items,'estimates'=>$estimates,
+            'ready'=>!$done&&!empty($dates[6]),'done'=>$done,'events'=>array_reverse($events)];
     }
+    mt_customer_parcels($cards);
+    $order=[];
+    $add($order,'Order placed',$job['ordered']);
+    $add($order,'Payment confirmed',$t['paid_on']);
+    echo '<section class="miv-card studioHistory parcel-order"><h2>Order history</h2>';
+    mt_customer_events($order);
+    echo '</section>';
     return true;
 }
 ?>

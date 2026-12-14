@@ -591,60 +591,107 @@ function mt_render_history_editor(array $i,array $p,bool $paid): void{
  foreach(['ordered','shipped','transit_sa'] as $k)if(array_search($k,$keys,true)>$pos)echo '<option value="'.h($k).'">'.h(mt_label($k)).'</option>';
  echo '</select></label></div><label>Reason for historical update / correction<input name="note" maxlength="600" required placeholder="Recorded from supplier or courier records"></label><label class="mt-check"><input type="checkbox" name="verified" value="yes" required> I confirm these are the actual dates and shipment status.</label><button class="miv-btn miv-btn-primary">Save confirmed history</button></form></details>';
 }
-// Customer view: one chronological timeline, confirmed facts only, no pending product list.
+// Both tracking sources supply only customer-visible fields to this view.
+// Keep invoice receipts separate because a receipt can span several parcels.
+function mt_customer_events(array $events,bool $private=false): void{
+ if(!$events)return;
+ echo '<ol class="mt-timeline mt-confirmed-timeline">';
+ foreach($events as $index=>$e){
+  echo '<li'.($index===0?' class="mt-current"':'').'><small>'.h(mt_display($e['day'])).(!empty($e['clock'])?' · '.h($e['clock']).' CAT':'').'</small><strong>'.h($e['title']).'</strong>';
+  if(!empty($e['detail']))echo '<p>'.h($e['detail']).'</p>';
+  if($private&&!empty($e['note']))echo '<p>'.nl2br(h($e['note'])).'</p>';
+  if(!empty($e['warehouse']))mt_warehouse_gallery($e['warehouse']);
+  echo '</li>';
+ }
+ echo '</ol>';
+}
+function mt_customer_parcels(array $cards,string $partial=''): void{
+ $count=count($cards);
+ if(!$count)return;
+ if($count>1){
+  $ready=array_filter($cards,fn($c)=>$c['ready']);
+  $done=count(array_filter($cards,fn($c)=>$c['done']));
+  if($done===$count)$message='All parcels have been handed over.';
+  elseif(!$ready)$message=$done?'No more parcels are ready for collection yet.':'No parcels are ready for collection yet.';
+  elseif(count($ready)===$count)$message='All parcels are ready for collection.';
+  elseif(count($ready)===1)$message='Only Parcel '.reset($ready)['number'].' is ready for collection.';
+  else $message=count($ready).' of '.$count.' parcels are ready for collection.';
+  echo '<section class="miv-card parcel-summary"><h2>'.$count.' parcels</h2><p>'.h($message).'</p>';
+  foreach($cards as $c){
+   $n=$c['number'];
+   echo '<a class="parcel-jump" href="#parcel-'.$n.'"><span class="parcel-tag">Parcel '.$n.'</span><strong>'.h($c['status']).'</strong><span aria-hidden="true">↓</span></a>';
+  }
+  echo '</section>';
+ }
+ if($partial)echo '<p class="mt-alert">'.h($partial).'</p>';
+ foreach($cards as $c){
+  $n=$c['number'];
+  echo '<section class="miv-card mt-customer-history studioHistory parcel-card" id="parcel-'.$n.'" aria-labelledby="parcel-title-'.$n.'">';
+  echo '<header><h2 class="parcel-tag" id="parcel-title-'.$n.'">Parcel '.$n.'</h2><h3>'.h($c['status']).'</h3></header>';
+  if($c['ready'])echo '<p class="mt-alert">Please contact MIV Shipping to arrange collection of Parcel '.$n.'.</p>';
+  if(!empty($c['delayed']))echo '<p class="mt-alert mt-error"><strong>Shipment delayed</strong>'.(!empty($c['reason'])?'<br>'.nl2br(h($c['reason'])):'').'</p>';
+  if($c['items']){
+   echo '<h3>Contents</h3><ul class="parcel-contents">';
+   foreach($c['items'] as [$qty,$name])echo '<li><b>'.(int)$qty.' ×</b><span>'.h($name).'</span></li>';
+   echo '</ul>';
+  }
+  foreach($c['estimates'] as $label=>$when){
+   if(!$when)continue;
+   $date=mt_display(substr($when,0,10)).(strlen($when)>10?' · '.substr($when,11,5).' CAT':'');
+   echo '<div class="mt-customer-eta"><small>'.h($label).'</small><strong>'.h($date).'</strong><small>Estimate · subject to change</small></div>';
+  }
+  if($c['events']){
+   echo '<h3>Tracking history · Parcel '.$n.'</h3>';
+   mt_customer_events($c['events']);
+  }
+  echo '</section>';
+ }
+}
 function mt_customer_timeline(array $i,array $t,bool $private): void{
- $parcels=mt_parcels($i['id']);$events=[];$first=mt_first_order($i['id']);$active=[];$receiptCount=0;
+ $parcels=mt_parcels($i['id']);$events=[];$first=mt_first_order($i['id']);$cards=[];
  $firstClock=null;if($first)foreach($parcels as $parcel){$event=mt_stage_times($parcel)['ordered']??null;if($event&&$event[0]===$first&&$event[1]!==null)$firstClock=$firstClock===null?$event[1]:min($firstClock,$event[1]);}
- if($first)$events[]=['day'=>$first,'clock'=>$firstClock,'rank'=>1,'title'=>'Order placed','detail'=>'','parcel'=>'','id'=>0];
- elseif(mt_paid($i,$t))$events[]=['day'=>$t['paid_on'],'rank'=>0,'title'=>'Payment confirmed','detail'=>'','parcel'=>'','id'=>0];
+ if($first)$events[]=['day'=>$first,'clock'=>$firstClock,'rank'=>1,'title'=>'Order placed','detail'=>'','id'=>0];
+ elseif(mt_paid($i,$t))$events[]=['day'=>$t['paid_on'],'rank'=>0,'title'=>'Payment confirmed','detail'=>'','id'=>0];
  $summary=mt_receiving_summary($i);$proofs=mt_warehouse_public($i,$t);$byReceipt=[];$byDay=[];
  foreach($proofs as $proof){if((int)$proof['receipt_id']>0)$byReceipt[(int)$proof['receipt_id']][]=$proof;else $byDay[$proof['day']][]=$proof;}
  if(!$summary['review'])foreach($summary['lines'] as $line)foreach(mt_active_receipts($line) as $e){
   $photos=$byReceipt[(int)$e['id']]??[];
-  $events[]=['day'=>$e['received_on'],'rank'=>2,'title'=>'Received at China depot','detail'=>$line['name'].' · '.(int)$e['qty'].' unit(s)','parcel'=>'','id'=>(int)$e['id'],'note'=>$e['note'],'warehouse'=>$photos];$receiptCount++;
+  $events[]=['day'=>$e['received_on'],'rank'=>2,'title'=>'Received at China depot','detail'=>$line['name'].' · '.(int)$e['qty'].' unit(s)','id'=>(int)$e['id'],'note'=>$e['note'],'warehouse'=>$photos];
  }
- foreach($byDay as $day=>$photos)$events[]=['day'=>$day,'rank'=>3,'title'=>'Warehouse confirmation','detail'=>'China depot · photo confirmation','parcel'=>'','id'=>(int)$photos[0]['id'],'warehouse'=>$photos];
+ foreach($byDay as $day=>$photos)$events[]=['day'=>$day,'rank'=>3,'title'=>'Warehouse confirmation','detail'=>'China depot · photo confirmation','id'=>(int)$photos[0]['id'],'warehouse'=>$photos];
  foreach($parcels as $index=>$p){
-  $dates=mt_milestone_dates($p);$times=mt_stage_times($p);$name=count($parcels)>1?($private?$p['label']:'Parcel '.($index+1)):'';
-  $has=false;
-  foreach(array_keys(mt_stages()) as $rank=>$stage){
-   if(in_array($stage,['awaiting','paid','ordered','scheduled'],true)||empty($dates[$stage]))continue;
-   $has=true;$event=['day'=>$dates[$stage],'clock'=>$times[$stage][1]??null,'rank'=>$rank+3,'title'=>mt_label($stage),'detail'=>'','parcel'=>$name,'id'=>(int)$p['id']];
-   if($stage==='shipped'){
-    $parts=[];foreach(mt_allocations((int)$p['id']) as $a)$parts[]=$a['item_name'].' · '.(int)$a['qty'].' unit(s)';
-    if($parts)$event['detail']=implode(' • ',$parts);
-   }
-   $events[]=$event;
+  $times=mt_stage_times($p);
+  $history=[];
+  foreach(mt_stages() as $stage=>$title){
+   if(in_array($stage,['awaiting','paid','ordered','scheduled'],true)||empty($times[$stage][0]))continue;
+   $history[]=['day'=>$times[$stage][0],'clock'=>$times[$stage][1]??null,'title'=>$title];
   }
-  if($has||isset($dates['ordered'])||$p['stage']==='scheduled'||($p['stage']==='paid'&&$p['ship_on']))$active[]=[$p,$name];
+  $items=[];
+  foreach(mt_allocations((int)$p['id']) as $a)$items[]=[(int)$a['qty'],$a['item_name']];
+  $stage=$p['stage'];
+  if(!$history&&!$items&&!isset($times['ordered'])&&$stage!=='scheduled'&&!($stage==='paid'&&$p['ship_on']))continue;
+
+  $estimates=[];
+  if(in_array($stage,['paid','ordered','scheduled'],true))$estimates['Expected dispatch']=$p['ship_on'];
+  elseif(in_array($stage,['shipped','transit_sa'],true))$estimates['Estimated arrival in South Africa']=$p['eta_sa'];
+  elseif(!in_array($stage,['awaiting','ready','completed'],true))$estimates['Estimated arrival in Namibia']=$p['eta_na'];
+  if($pickup=mt_pickup_eta($p))$estimates['Estimated collection in South Africa']=$pickup;
+  $status=match($stage){
+   'paid','ordered','scheduled'=>'Not yet shipped',
+   'ready'=>'Ready for collection',
+   default=>mt_label($stage)
+  };
+  $cards[]=['number'=>$index+1,'status'=>$status,'items'=>$items,'estimates'=>$estimates,
+   'ready'=>$stage==='ready','done'=>$stage==='completed','events'=>array_reverse($history),
+   'delayed'=>(bool)$p['delay'],'reason'=>$private?$p['delay']:null];
  }
- usort($events,fn($a,$b)=>[$b['day'],$b['rank'],$b['id']]<=>[$a['day'],$a['rank'],$a['id']]);
- $headline=$events?$events[0]['title']:'No shipment updates yet';
- $moving=[];foreach($active as [$p,$name]){if(!empty(mt_milestone_dates($p)['shipped'])&&in_array($p['stage'],['shipped','transit_sa','arrived_sa','warehouse_sa','still_warehouse_sa','awaiting_collection_sa','collected_sa','transit_na','border','cleared','transit_depot','depot_collection'],true))$moving[]=mt_label($p['stage']);}
- if($moving)$headline=count(array_unique($moving))===1?$moving[0]:'Shipments in progress';
- echo '<section class="miv-card mt-customer-history"><div class="mt-customer-heading"><small>SHIPMENT PROGRESS</small><h2>'.h($headline).'</h2><p>'.($events?'Confirmed updates from MIV Shipping.':'Updates will appear here once confirmed by MIV Shipping.').'</p></div>';
  $dispatch=mt_dispatch_state($i,$summary);
- if($dispatch['sent']&&$dispatch['pending']>0){
-  echo '<p class="mt-alert">'.array_sum($dispatch['sent']).' of '.$summary['qty'].' shipped · '.$dispatch['pending'].' not yet shipped</p>';
- }
- foreach($active as [$p,$name]){
-  $pos=array_search($p['stage'],array_keys(mt_stages()),true);
-  $eta=null;$label='';
-  if($pos>=1&&$pos<4&&$p['ship_on']){$eta=$p['ship_on'];$label='Expected dispatch';}
-  elseif($pos>=4&&$pos<6&&$p['eta_sa']){$eta=$p['eta_sa'];$label='Estimated arrival in South Africa';}
-  elseif($pos>=6&&$pos<array_search('ready',array_keys(mt_stages()),true)&&$p['eta_na']){$eta=$p['eta_na'];$label='Estimated arrival in Namibia';}
-  if($eta)echo '<div class="mt-customer-eta"><small>'.h(($name?$name.' · ':'').$label).'</small><strong>'.h(mt_display($eta)).'</strong><small>Estimated date · subject to change</small></div>';
-  if($pickup=mt_pickup_eta($p))echo '<div class="mt-customer-eta"><small>'.h(($name?$name.' · ':'').'Estimated collection in South Africa').'</small><strong>'.h(mt_display(substr($pickup,0,10)).' · '.substr($pickup,11,5)).' CAT</strong><small>Estimated time · subject to change</small></div>';
-  if($p['delay'])echo '<p class="mt-alert mt-error"><strong>'.h($name?$name.' · Shipment delayed':'Shipment delayed').'</strong>'.($private?'<br>'.nl2br(h($p['delay'])):'').'</p>';
-  if($p['stage']==='ready')echo '<p class="mt-alert"><strong>'.h($name?$name.' has arrived':'Your shipment has arrived').'</strong><br>Please contact MIV Shipping to arrange collection.</p>';
- }
- if($events){echo '<h3>Tracking history</h3><ol class="mt-timeline mt-confirmed-timeline">';foreach($events as $index=>$e){
-  echo '<li'.($index===0?' class="mt-current"':'').'><small>'.h(mt_display($e['day'])).(!empty($e['clock'])?' · '.h($e['clock']).' CAT':'').($e['parcel']?' · '.h($e['parcel']):'').'</small><strong>'.h($e['title']).'</strong>';
-  if($e['detail'])echo '<p>'.h($e['detail']).'</p>';
-  if($private&&!empty($e['note']))echo '<p>'.nl2br(h($e['note'])).'</p>';
-  if(!empty($e['warehouse']))mt_warehouse_gallery($e['warehouse']);
-  echo '</li>';
- }echo '</ol>';}
+ $partial=$dispatch['sent']&&$dispatch['pending']>0?'Items · '.array_sum($dispatch['sent']).' of '.$summary['qty'].' shipped · '.$dispatch['pending'].' not yet shipped':'';
+ mt_customer_parcels($cards,$partial);
+ usort($events,fn($a,$b)=>[$b['day'],$b['rank'],$b['id']]<=>[$a['day'],$a['rank'],$a['id']]);
+ echo '<section class="miv-card mt-customer-history parcel-order"><h2>'.($cards?'Order and China depot':h($events[0]['title']??'No shipment updates yet')).'</h2>';
+ if($events)mt_customer_events($events,$private);
+ else echo '<p>Updates will appear here once confirmed by MIV Shipping.</p>';
  if($private){
   foreach($parcels as $index=>$p){$media=[];foreach(mt_events((int)$p['id']) as $e)foreach(mt_rows('SELECT id FROM miv_tracking_images WHERE event_id=? ORDER BY id',[$e['id']]) as $f)$media[]=$f;
    if($media){echo '<h3>Shipment photos'.(count($parcels)>1?' · Parcel '.($index+1):'').'</h3>';foreach($media as $f){$url='/track.php?photo='.(int)$f['id'];echo '<a href="'.h($url).'"><img class="mt-photo" loading="lazy" src="'.h($url).'" alt="Shipment photo"></a>';}}

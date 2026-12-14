@@ -60,3 +60,23 @@ body .mt-page .miv-hero h1{font-size:22px}
  .studioNav{box-sizing:border-box}
 }
 @media(max-width:370px){body.month-page .money-switch button{flex:1 1 40%}}
+
+/* Customer tracking. Keep the parcel numbers and colours consistent between
+   the jump links and the individual cards, even for long product names. */
+.mt-page .parcel-summary h2,.mt-page .parcel-order h2{font-size:18px;letter-spacing:-.035em;margin:0 0 6px}
+.mt-page .parcel-summary p{margin:0 0 12px;font-size:14px;font-weight:650}
+.mt-page .parcel-jump,.mt-page .parcel-card header{display:flex;align-items:center;gap:10px;font-size:13px;line-height:1.4;color:#302e3a}
+.mt-page .parcel-jump{border-top:1px solid #e8e7ec;padding:10px 0;text-decoration:none}
+.mt-page .parcel-jump:last-child{padding-bottom:0}
+.mt-page .parcel-jump:hover strong,.mt-page .parcel-jump:focus strong{text-decoration:underline}
+.mt-page .parcel-jump span:last-child{margin-left:auto;font-size:18px;color:#216b5f}
+.mt-page .parcel-tag{display:inline-block;flex:none;color:#184e44;background:#c9efe4;font-size:13px;font-weight:800;letter-spacing:0;border-radius:10px;margin:0;padding:7px 10px}
+.mt-page .parcel-jump:nth-of-type(even) .parcel-tag,.mt-page .parcel-card:nth-child(even of .parcel-card) .parcel-tag{background:#ffeb96;color:#654311}
+.mt-page .parcel-card{scroll-margin-top:12px;overflow-wrap:anywhere}
+.mt-page .parcel-card:target{outline:2px solid #51ac98}
+.mt-page .parcel-card header{border-bottom:1px solid #e8e7ec;padding-bottom:13px}
+.mt-page .parcel-card header h3{margin:0;font-size:16px;line-height:1.35}
+.mt-page .parcel-card>h3{font-size:14px;margin:16px 0 9px}
+.mt-page .parcel-contents{list-style:none;display:grid;gap:6px;margin:0;padding:0;font-size:13px;line-height:1.5}
+.mt-page .parcel-contents li{display:flex;align-items:baseline;gap:7px}
+.mt-page .parcel-contents b{color:#216b5f;flex:none}
