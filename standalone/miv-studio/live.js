@@ -41,6 +41,10 @@ async function loadAccount(){
   o.invoice.compatible=!!o.invoice.compatible
   o.invoice.recorded={singleLeg:i.freight_sa_nam_cents==null,weight:+i.weight,kg:+i.weight,goods:i.products_cents,cn:i.freight_china_sa_cents??i.freight_cents,na:i.freight_sa_nam_cents??0,fee:i.alipay_cents||0,admin:i.admin_cents,total:i.total_cents}
   o.original=i;o.issued=i.issued_on+'T00:00';o.number=i.number;o.nativePaid=t.paid||0
+  o.routes=t.routes||[]
+  o.receivedCount=t.received||0
+  o.trackerVersion=t.version
+  o.paidOn=t.paidOn
   o.enabled=t.enabled;o.confirmed=t.confirmed;o.delivered=!!t.delivered
   o.payments=(t.receipts||[]).map(r=>({at:String(r.paid_at).replace(' ','T').slice(0,16),amt:cents(r.amount),method:r.note||'Payment'}))
   const extraPaid=o.nativePaid-paid(o)
@@ -48,20 +52,20 @@ async function loadAccount(){
   if(saved){
    Object.assign(o,saved)
    o.payments.push(...(saved.storagePaid||[]))
-  }else if(t.inProgress||t.events?.length||t.delivered){
+  }else if(t.inProgress||t.events?.length||t.delivered||o.routes.length>1||o.routes.some(r=>r.ship_on||r.eta_sa||r.eta_na||r.delay)){
    o.existing=true
    o.log=(t.events||[]).map(x=>({at:x.when,text:x.parcel+' · '+x.name}))
   }
  }
  orders.sort((a,b)=>(b.issued||b.created).localeCompare(a.issued||a.created))
  workspace=ws
- return {bank:list.bank||{},name:extra.name||ws.name||'MIV',city:extra.city||'Windhoek',rates:{...storedRates(accountSettings),fee:accountSettings.fee||'freight'},
+ return {contacts:{...extra.contacts},milestones:state.stages||{},bank:list.bank||{},name:extra.name||ws.name||'MIV',city:extra.city||'Windhoek',rates:{...storedRates(accountSettings),fee:accountSettings.fee||'freight'},
   orders,batches:extra.batches||[],ledger:extra.ledger||[],limits:extra.limits||{Freight:0,Purchases:0,Operations:0},
   cnFree:extra.cnFree??0,naFree:extra.naFree??0,cnFee:extra.cnFee??0,naFee:extra.naFee??0,configured:!!extra.configured}
 }
 async function saveWorkspace(operation){
  const {name,city,orders,batches,ledger,limits,naFree,cnFree,naFee,cnFee,configured}=db
- const data={name,city,batches,ledger,limits,naFree,cnFree,naFee,cnFee,configured,orders:Object.fromEntries(orders.filter(o=>o.original&&o.ordered&&!o.existing).map(o=>[o.original.id,stateFor(o)]))}
+ const data={contacts:db.contacts,name,city,batches,ledger,limits,naFree,cnFree,naFee,cnFee,configured,orders:Object.fromEntries(orders.filter(o=>o.original&&o.ordered&&!o.existing).map(o=>[o.original.id,stateFor(o)]))}
  await request('/studio-state.php',{owner,revision:workspace.revision,operation,data})
 }
 function saveRates(extra={}){
@@ -95,7 +99,7 @@ function trackingLookup(o){
  }
  document.body.append(f);f.submit();f.remove()
 }
-async function save(msg='Changes saved',go='',operation=null){
+async function save(msg='Changes saved',go='',operation=null,errorTarget=null){
  if(busy)return
  busy=true
  const before=committed
@@ -121,7 +125,8 @@ async function save(msg='Changes saved',go='',operation=null){
    show('Reload workspace',`<div class="pad stack"><p>${e(text)}</p>${btn('reload','Reload','RefreshCw','btn dark')}</div>`)
    ready=false
   }else{
-   if(sheet.open&&$('.error'))fail(err.message)
+   if(errorTarget){errorTarget.textContent=err.message;errorTarget.hidden=false;errorTarget.scrollIntoView({block:'center'})}
+   else if(sheet.open&&$('.error'))fail(err.message)
    else toast(err.message)
    render()
   }

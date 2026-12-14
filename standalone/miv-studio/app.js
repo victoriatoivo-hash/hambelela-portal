@@ -57,16 +57,16 @@ const funded=o=>!!o.invoice&&paid(o)>=price(doc(o)).total
 const complete=o=>o.delivered||!remaining(o)&&o.parcels.every(p=>p.handover)&&balance(o)<=0
 function status(o){
  if(complete(o))return ['Completed','mint']
- if(o.existing)return ['Shipment history','blue']
+ if(o.existing)return [parcelLocations(o).find(x=>x.zone!=='done')?.status||'Completed','blue']
  if(!o.invoice)return ['Quote','honey']
  if(!funded(o))return ['Awaiting payment','orange']
- if(!o.ordered)return [o.q.service==='delivery'?'Awaiting supplier':'To purchase','blue']
+ if(!o.ordered)return [o.invoice.service==='delivery'?'Awaiting supplier':'To purchase','blue']
  if(remaining(o))return [received(o)?'Part received':'Awaiting arrival','honey']
  const s=Math.min(...o.parcels.map(stage))
  return s===-1?['In China','mint']:s===7?['Balance due','orange']:[states[s],s===6?'mint':'blue']
 }
 function step(o){
- if(o.existing||o.invoice&&funded(o)&&!o.confirmed)return ['manage','Manage shipment']
+ if(o.invoice&&funded(o)&&(o.existing||!o.confirmed))return ['manage',complete(o)?'View shipment':'Manage shipment']
  if(!o.invoice)return ['issue','Issue invoice']
  if(!funded(o))return ['pay','Record payment']
  if(!o.ordered)return ['buy',o.invoice.service==='delivery'?'Confirm supplier order':'Record purchase']
@@ -79,7 +79,7 @@ function step(o){
 }
 const log=(o,text,at=stamp())=>o.log.unshift({text,at})
 const tasks=()=>db.orders.filter(o=>!complete(o)).map(o=>{
- const [act,label]=step(o), task={manage:['Plane','blue','Shipment history'],issue:['FileText','honey','Quote ready'],pay:['Wallet','orange','Payment due'],buy:['ShoppingBag','lilac','Paid order'],receive:['PackagePlus','blue','Awaiting items'],assign:['Boxes','mint','Ready to ship'],handover:['PackageCheck','mint','Ready for collection'],progress:['Plane','blue','In transit']}[act]
+ const [act,label]=step(o), task={manage:['Plane','blue','Update shipment'],issue:['FileText','honey','Quote ready'],pay:['Wallet','orange','Payment due'],buy:['ShoppingBag','lilac','Paid order'],receive:['PackagePlus','blue','Awaiting items'],assign:['Boxes','mint','Ready to ship'],handover:['PackageCheck','mint','Ready for collection'],progress:['Plane','blue','In transit']}[act]
  const late=db.configured&&o.parcels.some(p=>stage(p)===6&&db.configured&&age(p,true)>db.naFree)
  const review=db.configured&&o.parcels.some(p=>place(p)==='China'&&age(p)>db.cnFree)
  return {o,act,label,task:late?['Clock','rose','Overdue collection']:review?['Clock','orange','Review storage']:task,rank:late?0:review?1:({buy:2,pay:3,assign:4,receive:5,issue:6,handover:7,progress:8}[act])}
@@ -106,6 +106,7 @@ function readRoute(){
   window.history.replaceState(null,'','#orders/'+(page==='invoices'?'invoices':'quotes'))
   readRoute();if(create)editor();return
  }
+ if(page==='shipments'&&key==='all')key='active'
  if(page==='invoice'){
   const match=db.orders.find(o=>o.original?.id===Number(key))
   nav(match?'order/'+match.id:'orders');return
@@ -133,16 +134,17 @@ const batchSummary=b=>{const list=members(b);return `${new Set(list.map(x=>doc(x
 const route=(b)=>`<div class="row route">Guangzhou ${I('ArrowRight')} Windhoek</div>`
 function home(){
  const a=all(),ord=db.orders,arrivals=a.filter(x=>stage(x.p)===6),china=a.filter(x=>place(x.p)==='China'),open=ord.filter(o=>!complete(o)),invoice=open.filter(o=>o.invoice&&balance(o)>0),wait=ord.filter(o=>funded(o)&&o.ordered&&remaining(o)),paid=ord.filter(o=>funded(o)&&!o.existing&&!o.ordered)
+ const locations=shipmentRows(),moving=locations.filter(x=>x.zone==='transit'),readyRows=locations.filter(x=>x.ready)
  const b=db.batches.filter(b=>!currentStage(b)).sort((a,b)=>a.departure.localeCompare(b.departure))[0],flying=db.batches.filter(movingBatch),todo=tasks()
  return `${boarding(b)}
  <div class="metricgrid">
  ${metric('orders/active','ClipboardList','Active orders',open.length,invoice.length+' awaiting payment',0)}
- ${metric('warehouse/china','Warehouse','China warehouse',china.length,wait.length+' orders awaiting items',1)}
- ${metric('shipments/transit','Plane','In transit',a.filter(x=>travelling(x.p)).length,flying.length+(flying.length===1?' shipment':' shipments'),2)}
- ${metric('warehouse/ready','PackageCheck','Ready for collection',arrivals.length,arrivals.filter(x=>db.configured&&age(x.p,true)>db.naFree).length+' overdue',3)}
+ ${metric('shipments/china','Warehouse','China warehouse',locations.filter(x=>x.zone==='china').length,wait.length+' orders awaiting items',1)}
+ ${metric('shipments/transit','Plane','In transit',moving.length,new Set(moving.map(x=>x.o.id)).size+' customer orders',2)}
+ ${metric('shipments/ready','PackageCheck','Ready for collection',readyRows.length,arrivals.filter(x=>db.configured&&age(x.p,true)>db.naFree).length+' overdue',3)}
  </div>
  <div class="split homePanels">${panel(counts('Today’s tasks',todo.length),taskRows(todo.slice(0,5)),link('go:tasks','View all'))}
- <div class="card follow"><div class="head between"><h2>Parcel locations</h2>${link('go:warehouse','Warehouse')}</div>${locationChart(a)}
+ <div class="card follow"><div class="head between"><h2>Parcel locations</h2>${link('go:shipments','Open orders')}</div>${locationChart(locations)}
  <div class="list queue"><h3>Action needed</h3>${[
  ['orders/open','FileText','Open quotes',open.filter(o=>!o.invoice).length,'honey'],
  ['orders/payment','Wallet','Unpaid invoices',open.filter(o=>o.invoice&&balance(o)>0).length,'orange'],
@@ -152,16 +154,16 @@ function home(){
  ].map(([to,i,t,n,c])=>btn('go:'+to,'<span class="grow">'+t+'</span><b>'+n+'</b>'+I('ChevronRight'),'','line tap')).join('')}</div></div></div>`
 }
 function render(){
- const primary=menus.find(m=>m[0]===page),section=primary?page:page==='order'?'orders':page==='batch'?'shipments':page==='tasks'?'home':'more'
+ const primary=menus.find(m=>m[0]===page),section=primary?page:page==='order'?'orders':['batch','shipment'].includes(page)?'shipments':page==='tasks'?'home':'more'
 
  const o=order(key),b=batch(key)
- const names={home:'Good '+(+stamp().slice(11,13)<12?'morning':+stamp().slice(11,13)<18?'afternoon':'evening')+', '+db.name.split(' ')[0],order:o?ref(o):'',batch:b?.id,tasks:'Today’s tasks',customers:'Customers',budget:'Budget',finance:'Income and expenses',reports:'Profitability',calculator:'Shipping calculator'}
+ const names={shipment:'Customer shipment',home:'Good '+(+stamp().slice(11,13)<12?'morning':+stamp().slice(11,13)<18?'afternoon':'evening')+', '+db.name.split(' ')[0],order:o?ref(o):'',batch:b?.id,tasks:'Today’s tasks',customers:'Customers',budget:'Budget',finance:'Income and expenses',reports:'Profitability',calculator:'Shipping calculator'}
  const title=names[page]||primary?.[2]||'MIV Shipping'
  const desc={home:date(stamp(),true),orders:'Quotes, invoices and payments',warehouse:'Receipts, storage and collection',shipments:'From Guangzhou to Windhoek',more:'Business tools and settings',order:o?doc(o).name:'',batch:'Guangzhou via Johannesburg to Windhoek',tasks:date(stamp(),true),calculator:'Estimate shipping before creating a quote'}
  const action=['home','orders'].includes(page)?btn('new','New quote','Plus','btn yellow'):page==='shipments'?btn('batchForm','New shipment','Plus','btn yellow'):page==='warehouse'?btn('receive','Receive items','Plus','btn yellow'):''
  const heading=`<div class="grow"><h1>${e(title)}</h1>${desc[page]?'<small>'+e(desc[page])+'</small>':''}</div>${action}`
  document.title=title+' · MIV Shipping'
- const views={home,orders,order:()=>o?orderView(o):empty('Order unavailable'),tasks:()=>panel('Open orders',taskRows(tasks())),warehouse,shipments,batch:()=>b?batchView(b):empty('Shipment unavailable'),more,customers,calculator,finance,budget:finance,reports:finance}
+ const views={home,orders,shipment:shipmentDetail,order:()=>o?orderView(o):empty('Order unavailable'),tasks:()=>panel('Open orders',taskRows(tasks())),warehouse,shipments,batch:()=>b?batchView(b):empty('Shipment unavailable'),more,customers,calculator,finance,budget:finance,reports:finance}
  app.innerHTML=`<aside>${brand}<nav aria-label="Main" class="nav">${menus.map(([p,i,t])=>`<a href="#${p}" ${section===p?'aria-current="page" class="active"':''}>${I(i)}${t}</a>`).join('')}</nav><div class="foot row">${I('ShieldCheck')}<div>MIV Shipping<small>Account workspace</small></div></div></aside>
  <main class="main"><div class="frame"><header class="topbar">${brand}<div class="desktop between grow">${heading}</div><div class="row">${btn('go:tasks',tasks().length?'<span class="dot"></span>':'','Bell','circle icon','aria-label="Notifications"')}${btn('settings:account',initials(db.name),'','profile icon','aria-label="Account settings"')}</div></header>
  <div class="stack"><div class="mobile between">${heading}</div>${(views[page]||home)()}</div></div></main>`
@@ -194,6 +196,7 @@ function activityHistory(o){
  if(o.ordered)list.push({at:o.ordered,text:o.invoice.service==='goods'?'Order placed':'Supplier order confirmed'})
  for(const p of o.parcels){
   list.push({at:p.at,text:p.id+' · Received in China'})
+  if(collectionFor(p))list.push({at:collectionFor(p),text:p.id+' · Collected in South Africa'})
   dates(p).forEach((at,i)=>{if(at)list.push({at,text:p.id+' · '+stages[i]})})
   if(p.notice)list.push({at:p.notice,text:'Collection notice recorded'})
   if(p.handover)list.push({at:p.handover.at,text:p.handover.type+' · '+p.handover.by})
@@ -205,9 +208,9 @@ function orderView(o){
  return `<div class="between wrap">${back('orders','All orders')}${o.invoice?btn('track:'+o.id,'Customer tracking','Eye'):''}</div>
  <div class="card pad between wrap orderHero">${wave}<div class="row">${avatar(q.name,o.id)}<div class="grow"><h2>${e(q.name)}</h2><small>${e(q.phone)} · ${service(q)}</small></div></div><div class="actions">${pill(...status(o))}${nextBtn(o)}</div></div>
  <div class="split"><div class="stack">${panel(counts('Products',totalQty(o)),itemRows(q),btn('edit:'+o.id,o.invoice?'Edit invoice':'Edit quote','Pencil','link'))}
- ${panel('Warehouse & shipping',o.existing?`<p class="small gap">Existing parcel history, photos and receipts are available under this invoice.</p>${btn('manage:'+o.id,'Open shipment history','Truck','btn gap')}`:`<div class="small gap">${received(o)} of ${totalQty(o)} items received</div><div class="track"><div style="width:${received(o)/totalQty(o)*100}%"></div></div>${o.parcels.map(p=>parcelBlock(o,p)).join('')||empty('No warehouse receipts yet','Warehouse')}`,remaining(o)&&o.ordered?btn('receive:'+o.id,'Receive items','Plus','link'):'')}
+ ${panel('Warehouse & shipping',o.invoice?shipmentSummary(o)+(o.existing?'':o.parcels.map(p=>parcelBlock(o,p)).join('')):empty('Issue an invoice to start tracking','Package'),remaining(o)&&o.ordered?btn('receive:'+o.id,'Receive items','Plus','link'):'')}
  ${panel('Activity history',activityHistory(o))}</div>
- <div class="stack">${panel('Documents',[...(o.raw?[['Quote',ref(o),o.created]]:[]),...(o.invoice?[['Invoice',inv(o),o.issued]]:[])].map(([name,id,at])=>btn('doc:'+o.id+':'+name,`${ico('FileText',name==='Quote'?'honey':'mint')}<div class="grow"><b>${name} · ${id}</b><small>${dt(at)}</small></div>${I('ChevronRight')}`,'','line tap')).join(''))}
+ <div class="stack">${panel('Documents',documentRows(o))}
  ${panel('Payments',`${details([[o.invoice?'Invoice':'Quoted amount',money(price(q).total)],['Storage fees',money(storage(o))],['Payments','− '+money(paid(o))],[bal<0?'Credit':'Outstanding',money(Math.abs(bal)),'total']])}${o.payments.map((p,i)=>`<div class="line">${ico('Check','mint')}<span class="grow">${e(p.method)}<small>${dt(p.at)}</small></span><b>${money(p.amt)}</b></div>`).join('')}<div class="actions sp gap">${o.invoice&&bal>0?btn('pay:'+o.id,'Record payment','Plus'):''}${o.ordered?btn('buy:'+o.id,'Purchase date','CalendarDays'):''}</div>`)}
  </div></div>`
 }
@@ -344,15 +347,17 @@ function warehouse(){
 }
 function warehouseList(){
  const loc=key||'china'
- if(loc==='wait')return db.orders.filter(o=>match(o)&&o.ordered&&remaining(o)>0).map(o=>`<div class="card pad"><div class="row gap">${avatar(doc(o).name,o.id)}<div class="grow"><b>${e(doc(o).name)}</b><small>${ref(o)} · ${received(o)} of ${totalQty(o)} received</small></div></div><div class="between">${btn('receive:'+o.id,'Receive items','Plus','btn yellow')}${link('go:order/'+o.id,'Order')}</div></div>`).join('')||empty('All expected items received','Check')
- return all().filter(({o,p})=>match(o)&&(loc==='china'?place(p)==='China':loc==='na'?place(p)==='Namibia':stage(p)===6&&(loc!=='late'||db.configured&&age(p,true)>db.naFree))).map(({p,o})=>`<section class="card pad">${btn('go:order/'+o.id,`${avatar(doc(o).name,o.id)}<div class="grow"><h2>${e(doc(o).name)}</h2><small>${ref(o)} · ${received(o)}/${totalQty(o)} items received</small></div>${I('ChevronRight')}`,'','row block rowBtn')}${parcelBlock(o,p)}</section>`).join('')||empty('No parcels in this view','Boxes')
+ const older=shipmentRows().filter(x=>x.r&&customerSearch(x.o)&&(loc==='ready'?x.ready:loc==='wait'?x.zone==='waiting':x.zone===loc))
+ const historyCards=older.map(({o,label,status,at})=>`<section class="card pad shipCard"><div class="row">${avatar(contact(o).name,o.id)}<div class="grow"><h2>${e(contact(o).name)}</h2><small>${inv(o)} · ${e(label)}</small></div></div><div class="shipBand tile3">${wave}<div><b>${e(status)}</b><small>${dt(at)}</small></div></div>${btn('go:'+shipmentLink(o),'Manage shipment','Plane','btn dark')}</section>`).join('')
+ if(loc==='wait')return historyCards+ db.orders.filter(o=>match(o)&&o.ordered&&remaining(o)>0).map(o=>`<div class="card pad"><div class="row gap">${avatar(doc(o).name,o.id)}<div class="grow"><b>${e(doc(o).name)}</b><small>${ref(o)} · ${received(o)} of ${totalQty(o)} received</small></div></div><div class="between">${btn('receive:'+o.id,'Receive items','Plus','btn yellow')}${link('go:order/'+o.id,'Order')}</div></div>`).join('')||empty('All expected items received','Check')
+ return historyCards+all().filter(({o,p})=>customerSearch(o)&&(loc==='china'?place(p)==='China':loc==='na'?place(p)==='Namibia':stage(p)===6&&(loc!=='late'||db.configured&&age(p,true)>db.naFree))).map(({p,o})=>`<section class="card pad">${btn('go:order/'+o.id,`${avatar(doc(o).name,o.id)}<div class="grow"><h2>${e(doc(o).name)}</h2><small>${ref(o)} · ${received(o)}/${totalQty(o)} items received</small></div>${I('ChevronRight')}`,'','row block rowBtn')}${parcelBlock(o,p)}</section>`).join('')||empty('No parcels in this view','Boxes')
 }
 function parcelBlock(o,p){
  const na=stage(p)>=4,china=stage(p)<1,late=db.configured&&age(p,na)>(na?db.naFree:db.cnFree),done=p.handover,id=o.id+':'+p.id
- const label=done?done.type:stage(p)===-1?late?'Storage review':remaining(o)?'Awaiting items':'Ready to ship':states[stage(p)]
+ const label=done?done.type:stage(p)===2&&collectionFor(p)?'Collected in South Africa':stage(p)===-1?late?'Storage review':remaining(o)?'Awaiting items':'Ready to ship':states[stage(p)]
  return `<div class="separate sp"><div class="between gap sp wrap"><h3>${p.id} · ${kg(p.weight)}</h3>${pill(label,done?'mint':late?'orange':china?'honey':'blue')}</div>
  <div class="row">${p.photo?btn('photo:'+id,`<img class="photo" src="${e(p.photo)}" alt="View parcel photograph">`):''}<div class="grow"><b>${p.qty.map((n,k)=>n?n+' × '+e(items(o)[k].name):'').filter(Boolean).join(', ')}</b><small>${e(p.tracking)} · ${dt(p.at)}</small>
- <small>${na?'Windhoek · '+e(p.bin||'No shelf assigned'):china?'Guangzhou · '+e(p.loc):'In transit'}${na||china?' · '+age(p,na)+' days stored':''}</small></div></div>
+ <small>${na?'Windhoek · '+e(p.bin||'No shelf assigned'):china?'Guangzhou · '+e(p.loc):stage(p)===2?'South Africa':'In transit'}${na||china?' · '+age(p,na)+' days stored':''}</small></div></div>
  ${p.notes?`<div class="note orange sp">${e(p.notes)}</div>`:''}
  ${p.batch?`<div class="between sp">${link('go:batch/'+p.batch,p.batch)}${p.dates?pill('Separate updates','lilac'):''}</div>`:''}
  ${shelfMeter(p)}<div class="between sp small wrap"><span>Storage · ${money(p.finalFee??fees(p))}</span>${na?'Balance · '+money(balance(o)):''}</div>
@@ -409,7 +414,7 @@ function assign(o,p){
    if(list.some(x=>x.at>v.repack))return fail('Packing must follow the arrival time.')
    b.dates[0]=v.repack
   }
-  for(const x of list){x.batch=b?.id||'';delete x.dates;log(o,x.id+(b?' assigned to '+b.id:' returned to storage'))}
+  for(const x of list){x.batch=b?.id||'';delete x.dates;delete x.saCollection;log(o,x.id+(b?' assigned to '+b.id:' returned to storage'))}
   save('Allocation updated','order/'+o.id)
  })
 }
@@ -417,7 +422,7 @@ function handover(o,p){
  if(!p)p=o.parcels.find(x=>stage(x)===6)
  if(!p||balance(o)>0){nav('order/'+o.id);return}
  const h=p.handover
- form('Proof of handover',`<div class="note mint">${e(doc(o).name)} · ${p.id} · Paid</div>${sel('Method','type',h?.type,[['Collected','Collected'],['Delivered','Local delivery']])}${dateField('Actual handover','at',h?.at||stamp(),p.notice||dates(p)[6])}${field('Received by','by',h?.by||doc(o).name)}${field('Signature or delivery reference','proof',h?.proof)}${field('Proof photo (optional)','photo','','file','accept="image/*"')}`,'Confirm handover',async v=>{
+ form('Proof of handover',`<div class="note mint">${e(doc(o).name)} · ${p.id} · Paid</div>${sel('Method','type',h?.type,[['Collected','Collected'],['Delivered','Local delivery']])}${dateField('Actual handover','at',h?.at||stamp(),p.notice||dates(p)[6])}${field('Received by','by',h?.by||contact(o).name)}${field('Signature or delivery reference','proof',h?.proof)}${field('Proof photo (optional)','photo','','file','accept="image/*"')}`,'Confirm handover',async v=>{
   const x={at:v.at,type:v.type,by:v.by,proof:v.proof,photo:await photo(v.photo,h?.photo)}
   const cost=fees({...p,handover:x})
   if(balance(o)+cost-(p.finalFee??fees(p))>0)return fail('There are outstanding storage charges.')
@@ -425,28 +430,28 @@ function handover(o,p){
  })
 }
 function notice(o,p){
- const message=`Hi ${doc(o).name}, your parcel ${p.id} for ${ref(o)} is ready for collection in ${db.city}. Balance due is ${money(balance(o))}.`
+ const message=`Hi ${contact(o).name}, your parcel ${p.id} for ${ref(o)} is ready for collection in ${db.city}. Balance due is ${money(balance(o))}.`
  form('Collection notice',`<div class="note honey">Copy the message to send it, then record when you contacted the customer.</div><label>Message<textarea rows="4" name="message">${e(p.message||message)}</textarea></label>${btn('copy','Copy message','Copy') }${dateField('Contacted customer','at',p.notice||stamp(),dates(p)[6])}`,'Record notification',v=>{p.notice=v.at;p.message=v.message;save('Contact recorded. No message was sent.')})
 }
 
-function shipments(){
- const shown=db.batches.filter(b=>{const s=currentStage(b);return key==='transit'?movingBatch(b):key==='prep'?!s:key==='arrived'?s>=4:true})
- return `${tab([['all','All shipments'],['prep','Preparing'],['transit','In transit'],['arrived','In Namibia']],key||'all','shipments/')}<div class="grid">${shown.map(b=>{
+function batchCards(){
+ return db.batches.map(b=>{
  const i=currentStage(b)
  return btn('go:batch/'+b.id,`<div class="between wrap"><h2>${b.id}</h2>${pill(states[i],i===6?'mint':i?'blue':'honey')}</div><div class="airstrip tile${i===0?0:i>=6?3:2}">${wave}${stageRoute(i)}</div><small>${batchSummary(b)}</small><div class="between sp small"><span>${i?'Latest · '+dt(b.dates[i]):'Departs · '+dt(b.departure)}</span>${I('ChevronRight')}</div>`,'','card pad tap')
- }).join('')||empty('No shipments in this view','Plane')}</div>`
+ }).join('')||empty('No shipments in this view','Plane')
 }
-function timeline(rows,edit=''){
+function timeline(rows,edit='',collection=-1){
  const index=rows.findLastIndex(r=>r[1])
- return `<div class="timeline">${rows.map(([label,at,hint],i)=>`<div class="event ${at?'done':i===index+1?'now':'next'}"><span class="pin">${at?I('Check'):i===index+1?I('Clock'):''}</span><div class="between"><div class="grow"><b>${e(label)}</b><small>${at?dt(at):e(hint||'Pending')}</small></div>${edit&&i<=index+1?btn(edit+':'+i,at?'Edit':'Record',at?'Pencil':'Plus','link'):''}</div></div>`).join('')}</div>`
+ const action=i=>collection<0?i:i===collection?'sa':i>collection?i-1:i
+ return `<div class="timeline">${rows.map(([label,at,hint],i)=>`<div class="event ${at?'done':i===index+1?'now':'next'}"><span class="pin">${at?I('Check'):i===index+1?I('Clock'):''}</span><div class="between"><div class="grow"><b>${e(label)}</b><small>${at?dt(at):e(hint||'Pending')}</small></div>${edit&&(i<=index+1||collection>=0&&i===collection+1)?btn(edit+':'+action(i),at?'Edit':'Record',at?'Pencil':'Plus','link'):''}</div></div>`).join('')}</div>`
 }
 function batchView(b){
  const list=members(b),s=currentStage(b)
- return `<div class="between wrap">${back('shipments','All shipments')}${btn('batchForm:'+b.id,'Edit shipment','Pencil')}</div>
+ return `<div class="between wrap">${back('shipments/batches','Shipment batches')}${btn('batchForm:'+b.id,'Edit shipment','Pencil')}</div>
  <div class="card pad"><div class="between wrap"><div class="row">${ico('Plane','blue')}<div class="grow">${route(b)}<small>${batchSummary(b)}</small></div></div>${pill(states[s],s?'mint':'honey')}</div><div class="airstrip tile2">${wave}${stageRoute(s)}</div>
  <div class="between wrap">${[['Departure',dt(b.departure)],['Expected in South Africa',dt(b.sa)],['Expected in Namibia',dt(b.na)],['Freight expense',money(b.cost)]].map(([l,v])=>`<div><small>${l}</small><h3>${v}</h3></div>`).join('')}</div></div>
- <div class="split">${panel(counts('Parcels',list.length),list.map(({p,o})=>`<div class="line">${avatar(doc(o).name,o.id)}${btn('go:order/'+o.id,`<b>${e(doc(o).name)}</b><small>${p.id} · ${kg(p.weight)} · ${p.handover?p.handover.type:states[stage(p)]}</small>`,'','grow')}<div class="end">${!p.handover?btn('exception:'+o.id+':'+p.id,p.dates?'Separate updates':'Exception','Route','link'):pill('Complete','mint')}</div></div>`).join('')||empty('Add parcels from the China warehouse'),!s?btn('allocate:'+b.id,'Add parcels','Plus','link'):'')}
- <div class="card pad stack"><h2>Shipment progress</h2>${timeline(stages.map((t,i)=>[t,b.dates[i],i===1?dt(b.departure):i===2?dt(b.sa):i===4?dt(b.na):'']),'event:'+b.id)}<small>Updates apply to every linked parcel except those with separate updates.</small></div></div>`
+ <div class="split">${panel(counts('Parcels',list.length),list.map(({p,o})=>`<div class="line">${avatar(doc(o).name,o.id)}${btn('go:'+shipmentLink(o),`<b>${e(contact(o).name)}</b><small>${p.id} · ${kg(p.weight)} · ${p.handover?p.handover.type:states[stage(p)]}</small>`,'','grow')}<div class="end">${!p.handover?btn('exception:'+o.id+':'+p.id,p.dates?'Separate updates':'Exception','Route','link'):pill('Complete','mint')}</div></div>`).join('')||empty('Add parcels from the China warehouse'),!s?btn('allocate:'+b.id,'Add parcels','Plus','link'):'')}
+ <div class="card pad stack"><h2>Shipment progress</h2>${shipmentTimeline(b,'event:'+b.id)}<small>Updates apply to every linked parcel except those with separate updates.</small></div></div>`
 }
 function batchForm(b){
  const year=stamp().slice(0,4),id=b?.id||'MIV-'+year+'-'+String(1+Math.max(0,...db.batches.filter(x=>x.id.startsWith('MIV-'+year)).map(x=>+x.id.split('-')[2]))).padStart(3,'0')
@@ -470,12 +475,13 @@ function allocate(b){
 }
 function changeEvent(b,i,p=null){
  const list=p?[{p}]:members(b).filter(x=>!x.p.dates),d=p?dates(p):b.dates
- const min=d[i-1]||list.map(x=>x.p.at).sort().pop()||'',max=d[i+1]||list.flatMap(x=>[x.p.notice,x.p.handover?.at]).filter(Boolean).sort()[0]||stamp()
- form(stages[i],`<div class="note mint">${p?'Only '+p.id+' will change.':b.id+' · '+list.length+' parcels will update together.'}</div>${dateField('Actual date and time','at',d[i]||max,min,max)}<small>${min?'After '+dt(min)+' · ':''}Until ${dt(max)}</small>`,'Save update',v=>{
+ const picked=p?collectionFor(p):b.saCollection
+ const min=i===3&&picked?picked:d[i-1]||list.map(x=>x.p.at).sort().pop()||'',max=i===2&&picked?picked:d[i+1]||list.flatMap(x=>[x.p.notice,x.p.handover?.at]).filter(Boolean).sort()[0]||stamp()
+ form(stages[i],`<div class="note mint">${p?'Only '+p.id+' will change.':b.id+' · '+list.length+' parcels will update together.'}</div>${actualField(d[i],min,max)}<small>${min?'After '+dt(min)+' · ':''}Until ${dt(max)}</small>`,'Save update',v=>{
   const next=[...d];next[i]=v.at
   if(!list.length&&!p&&i>0&&!members(b).length)return fail('Add parcels before dispatch.')
   if(list.some(({p:x})=>x.handover&&fees({...x,dates:next})!==x.finalFee))return fail('This correction changes a completed parcel’s storage fee.')
-  if(p)p.dates=next;else b.dates=next
+  if(p){if(picked)p.saCollection=picked;p.dates=next}else b.dates=next
   if(d[i])for(const entry of list)log(orderFor(entry.p),entry.p.id+' · '+stages[i]+' corrected from '+dt(d[i]))
   save('Tracking updated')
 
@@ -485,13 +491,13 @@ const orderFor=p=>db.orders.find(o=>o.parcels.includes(p))
 function exception(o,p){
  const d=dates(p),b=batch(p.batch)
  show('Parcel '+p.id,`<div class="pad stack"><div class="note honey">${p.dates?'This parcel has separate updates. Batch changes will skip it.':'Hold this parcel at its current step or record a separate update. The rest of the shipment continues together.'}</div>
- ${timeline(stages.map((t,i)=>[t,d[i]]),'parcelEvent:'+p.id)}
+ ${shipmentTimeline(p.dates?p:{dates:d,saCollection:collectionFor(p)},'parcelEvent:'+p.id)}
  <div class="actions">${p.dates?btn('sync:'+o.id+':'+p.id,'Rejoin batch timeline','RefreshCw'):btn('hold:'+o.id+':'+p.id,'Hold here','Clock','btn yellow') }
  ${stage(p)<1?btn('assign:'+o.id+':'+p.id,'Change shipment','Plane'):''}</div></div>`)
 }
 function more(){
  const tools=[['budget','Wallet','Budget','Monthly targets and spending'],['customers','Users','Customers','Contact details and orders'],['calculator','Calculator','Shipping calculator','Estimate delivery costs'],['finance','Banknote','Income and expenses','Payments and costs'],['reports','ChartColumnIncreasing','Reports and profitability','Monthly cash flow and margins'],['settings:exchange','ArrowRightLeft','Exchange rates','Convert CNY to N$'],['settings:rates','Plane','Shipping rates','Freight and handling fees'],['settings:storage','Warehouse','Storage settings','Free days and daily charges'],['settings:account','CircleUserRound','Account settings','Name and collection city']]
- return `<div class="tools">${tools.map(([to,i,t,h],k)=>btn(to.includes(':')?to:'go:'+to,ico(i,palette[k%4])+`<span class="grow"><b>${t}</b><small>${h}</small></span>`+I('ChevronRight'),'','tool row tile'+(k%4))).join('')}</div><div class="card pad actions">${btn('bankSettings','Banking details')}${btn('quoteSettings','Quote settings')}<a href="/?classic=1#orders" class="btn">Payment records</a>${btn('import','Import items')}<a class="btn" href="/shipments.php">Shipment history</a><a class="btn" href="/tracking" target="_blank" rel="noopener">Customer tracking</a><form action="/logout.php" method="post"><input type="hidden" name="csrf" value="${e(token)}"><button class="btn">Sign out</button></form></div>`
+ return `<div class="tools">${tools.map(([to,i,t,h],k)=>btn(to.includes(':')?to:'go:'+to,ico(i,palette[k%4])+`<span class="grow"><b>${t}</b><small>${h}</small></span>`+I('ChevronRight'),'','tool row tile'+(k%4))).join('')}</div><div class="card pad actions">${btn('bankSettings','Banking details')}${btn('quoteSettings','Quote settings')}<a href="/?classic=1#orders" class="btn">Payment records</a>${btn('import','Import items')}${btn('go:shipments','Customer shipments')}<a class="btn" href="/tracking" target="_blank" rel="noopener">Customer tracking</a><form action="/logout.php" method="post"><input type="hidden" name="csrf" value="${e(token)}"><button class="btn">Sign out</button></form></div>`
 }
 function customerList(){
  const grouped=new Map()
@@ -552,7 +558,7 @@ function click(a){
  case 'issue':case 'pay':case 'buy':transact(op,o,k);break
  case 'doc':documentView(o,k);break
  case 'docInvoice':documentView(o,'Invoice');break
- case 'pdf':case 'share':exportDocument(o,k,op==='share');break
+ case 'download':case 'pdf':case 'share':exportDocument(o,k,op==='share');break
  case 'rename':{
   const customer=$('#entry [name=customer]').value.trim()
   if(!customer)return fail('Enter a billing name.')
@@ -560,7 +566,8 @@ function click(a){
  }
  case 'print':window.print();break
  case 'track':trackingLookup(o);break
- case 'manage':location.href='/shipments.php?id='+o.original.id;break
+ case 'manage':nav(shipmentLink(o));break
+ default:shippingAction(op,o,op==='when'?id:k,a.split(':')[3]);break
  case 'receive':receipt(o,p);break
  case 'assign':assign(o,p);break
  case 'notice':notice(o,p);break
@@ -575,18 +582,18 @@ function click(a){
  }
  case 'batchForm':batchForm(b);break
  case 'allocate':allocate(b);break
- case 'event':changeEvent(b,+k);break
+ case 'event':if(k==='sa')collectionEvent(b,false);else changeEvent(b,+k);break
  case 'progress':{
   const x=o.parcels.find(x=>stage(x)<6)
   if(x.dates)exception(o,x);else nav('batch/'+x.batch)
   break
  }
- case 'parcelEvent':{const x=all().find(y=>y.p.id===id);changeEvent(batch(x.p.batch),+k,x.p);break}
+ case 'parcelEvent':{const x=all().find(y=>y.p.id===id);if(k==='sa')collectionEvent(x.p,true);else changeEvent(batch(x.p.batch),+k,x.p);break}
  case 'exception':exception(o,p);break
- case 'hold':p.dates=[...dates(p)];log(o,p.id+' held separately');save('Parcel held at its current step');break
+ case 'hold':if(collectionFor(p))p.saCollection=collectionFor(p);p.dates=[...dates(p)];log(o,p.id+' held separately');save('Parcel held at its current step');break
  case 'sync':{
   if(batch(p.batch).dates[0]<p.at||p.notice&&(!batch(p.batch).dates[6]||batch(p.batch).dates[6]>p.notice)){show('Check dates','<p class="pad">The batch dates conflict with this parcel’s history.</p>');break}
-  form('Rejoin shipment','Replace this parcel’s separate dates with the current batch timeline?','Rejoin shipment',()=>{delete p.dates;log(o,p.id+' rejoined shipment');save()});break
+  form('Rejoin shipment','Replace this parcel’s separate dates with the current batch timeline?','Rejoin shipment',()=>{delete p.dates;delete p.saCollection;log(o,p.id+' rejoined shipment');save()});break
  }
  case 'settings':settings(id);break
  case 'movement':movement(id);break
@@ -597,7 +604,7 @@ function click(a){
 document.addEventListener('click',ev=>{const b=ev.target.closest('[data-a]');if(b)click(b.dataset.a)})
 document.addEventListener('input',ev=>{
  const t=ev.target
- if(t.id==='search'){term=t.value;$('#results').innerHTML=(page==='warehouse'?warehouseList:page==='customers'?customerList:orderList)()}
+ if(t.id==='search'){term=t.value;$('#results').innerHTML=(page==='shipments'?shipmentList:page==='warehouse'?warehouseList:page==='customers'?customerList:orderList)()}
  if(t.closest('#calc'))$('#estimate').innerHTML=amountRows(calcQuote())
 })
 document.addEventListener('change',ev=>{if(ev.target.name==='chart'){budgetMode=ev.target.value;render()}if(ev.target.name==='viewFilter')nav(ev.target.value);if(ev.target.id==='month'&&ev.target.value){month=ev.target.value;render()}})

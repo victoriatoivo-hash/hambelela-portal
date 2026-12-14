@@ -28,10 +28,10 @@ const pdf='const defaultTerms='+JSON.stringify(writer.match(/disclaimer:'([^']+)
  .replace('if(!deliveryOnly(q))doc.text(money(num(i.totalItemCny)*num(q.rateSnapshot.fxRate))','if(!deliveryOnly(q)&&q.rateSnapshot?.fxRate&&i.totalItemCny!=null)doc.text(money(num(i.totalItemCny)*num(q.rateSnapshot.fxRate))')
 
 const license=part(read('../../standalone/miv-studio/license.txt'),'/*','END')
-const js="'use strict';\n"+license+'\nconst icons='+icons+';\n'+design+'\n'+live+'\n'+pdf+'\n'+read('documents.js')+'\n'+app
+const js="'use strict';\n"+license+'\nconst icons='+icons+';\n'+design+'\n'+live+'\n'+pdf+'\n'+read('documents.js')+'\n'+read('shipping.js')+'\n'+app
 if(/localStorage|Sample document|Demo workspace|function seed\(/.test(js))throw Error('Fixture code in production')
 out('assets/js/studio.js',js)
-out('assets/css/studio.css',font+read('style.css')+read('design.css'))
+out('assets/css/studio.css',font+read('style.css')+read('design.css')+read('shipping.css'))
 out('studio-state.php',read('studio-state.php'))
 out('studio.php',read('studio.php').replace('<!--ART-->',()=>read('flight.svg')))
 out('assets/css/studio-shell.css',font+read('shell.css'))
@@ -76,9 +76,11 @@ update('shipments.php',[
  ["if($_SERVER['REQUEST_METHOD']==='POST'){", `if($id&&mt_table('miv_studio')){
  $studio=mt_row('SELECT info FROM miv_studio WHERE owner_id=?',[$owner]);
  if(isset(json_decode($studio['info']??'{}',true)['orders'][$id])){
-  header('Location: /planner.php#invoice/'.$id,true,303);exit;
+  if(isset($_POST['studio'])){http_response_code(409);header('Content-Type: application/json');echo '{"ok":false,"message":"Shipment changed. Reload the order."}';exit;}
+  header('Location: /planner.php#shipment/'.$id,true,303);exit;
  }
 }
+${read('shipment-service.php').slice(5)}
 if($_SERVER['REQUEST_METHOD']==='POST'){`]
 ])
 update('track.php',[
@@ -86,7 +88,12 @@ update('track.php',[
  ['<?php mt_customer_timeline($i,$t,$private); ?>',read('customer.php')+'<?php if(!studio_customer($i,$t))mt_customer_timeline($i,$t,$private); ?>']
 ])
 update('planner-state.php',[
- ["'enabled'=>(bool)$t", "'enabled'=>(bool)$t,'paidOn'=>$t['paid_on']??null,'inProgress'=>$t&&mt_order_started($i['id'])"]
+ ["$parcels=[];$events=[];","$parcels=[];$events=[];$routes=[];"],
+ ["foreach(mt_stage_times($p) as $stage",`$times=mt_stage_times($p);
+            $routes[]=['id'=>(int)$p['id'],'label'=>$p['label'],'stage'=>$p['stage'],'version'=>(int)$p['version'],'times'=>(object)$times,'eta_sa'=>$p['eta_sa'],'eta_na'=>$p['eta_na'],'ship_on'=>$p['ship_on'],'delay'=>$p['delay']];
+            foreach($times as $stage`],
+ ["'ok'=>true,'invoices'=>","'ok'=>true,'stages'=>mt_stages(),'invoices'=>"],
+ ["'enabled'=>(bool)$t", "'enabled'=>(bool)$t,'paidOn'=>$t['paid_on']??null,'inProgress'=>$t&&mt_order_started($i['id']),'routes'=>$routes,'version'=>$t['version']??0,'received'=>$events?mt_receiving_summary($i)['received']:0"]
 ])
 update('planner.php',[
  ["require_role('owner_admin');","require_role('owner_admin');\nif(!isset($_GET['classic'])){require __DIR__.'/studio.php';exit;}"]

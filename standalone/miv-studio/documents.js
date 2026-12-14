@@ -65,7 +65,7 @@ async function exportDocument(o,kind,share){
   }
   pdf.save(name)
  }catch(err){
-  if(err.name!=='AbortError'&&$('#pdfError'))$('#pdfError').textContent='Could not create the PDF. Try Print to save a copy.'
+  if(err.name!=='AbortError'){if(!$('#pdfError'))documentView(o,kind);$('#pdfError').textContent='Could not create the PDF. Try Print to save a copy.'}
  }
 }
 function editRecordedInvoice(o){

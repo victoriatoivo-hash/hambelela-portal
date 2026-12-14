@@ -21,7 +21,10 @@ function studio_customer(array $i,array $t): bool {
         $dates=$p['dates']??$batch['dates']??[];
         echo '<section class="miv-card studioHistory"><h3>Parcel '.($n+1).'</h3><ol class="mt-timeline mt-confirmed-timeline">';
         $print('Received at China warehouse',$p['at']);
-        foreach($labels as $k=>$label)$print($label,$dates[$k]??null);
+        foreach($labels as $k=>$label){
+            $print($label,$dates[$k]??null);
+            if($k===2)$print('Collected in South Africa',isset($p['dates'])?($p['saCollection']??null):($batch['saCollection']??null));
+        }
         if(isset($p['handover']))$print($p['handover']['type']==='Collected'?'Collected':'Delivered',$p['handover']['at']);
         echo '</ol>';
         if($batch&&!isset($p['dates'])&&empty($dates[4])){

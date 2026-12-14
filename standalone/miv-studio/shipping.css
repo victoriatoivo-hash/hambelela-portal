@@ -1,0 +1,31 @@
+.shipCard{display:flex;flex-direction:column;gap:16px;min-width:0;overflow-wrap:anywhere}
+.shipCard .rowBtn{text-align:left}
+.shipCard>.between:last-child{margin-top:auto}
+.shipBand{position:relative;isolation:isolate;border-radius:18px;display:flex;align-items:center;gap:10px;overflow:hidden;padding:14px 16px}
+.shipBand .ticket-art{position:absolute;width:68%;right:-18%;height:100%;z-index:-1;opacity:.75}
+.shipBand .icon{background:#ffffff9c}
+.shipBand small{color:#4f4c59}
+.documentRow button.grow{text-align:left;overflow-wrap:anywhere}
+.documentRow>.btn{font-size:12px;padding:10px 13px;flex-shrink:0}
+.receivingTools :is(section,.mt-receive-line,form,details,.mt-parcel-items){display:grid;gap:12px;margin:12px 0;min-width:0;overflow-wrap:anywhere}
+.receivingTools details:not([open]){display:block}
+.receivingTools form,.receivingTools .mt-receive-line{border-radius:16px;padding:14px;background:#f7f7f3}
+.receivingTools button{border-radius:18px;padding:12px 16px;background:#ffe34b;font-weight:700}
+.receivingTools img{max-width:100%;max-height:220px;border-radius:12px}
+.receivingTools summary{cursor:pointer;font-weight:700;padding:10px 0}
+.receivingTools form input,.receivingTools select{max-width:100%;min-width:0}
+.receivingTools .mt-alert,.receivingTools p{font-size:13px}
+.receivingTools .mt-error{color:#a33222}
+.receivingTools .mt-receive-title span{font-size:12px}
+@media(max-width:560px){
+ .shipCard{gap:12px}
+ .documentRow{flex-wrap:wrap;gap:6px}
+ .documentRow>.btn{font-size:11px;padding:9px 10px}
+ .documentRow button.grow{font-size:12px;gap:6px;min-width:135px}
+ .documentRow .icon{display:none}
+}
+@media(min-width:761px){.shipmentDetail{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr)}}
+@media(max-width:760px){
+ .shipmentDetail>.stack:first-child{display:contents}
+ .shipmentDetail>.stack:first-child>.card:last-child{order:2}
+}

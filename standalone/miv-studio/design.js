@@ -36,10 +36,12 @@ function ring(rows,label,financial=false){
   return to?btn('go:'+to,content,'','row legendItem'):'<div class="row legendItem">'+content+'</div>'
  }).join('')}</div></div>`
 }
-function locationChart(a){
- const list=a.filter(x=>!x.p.handover)
- const groups=[['China',2,'warehouse/china'],['In transit',1,'shipments/transit'],['Namibia',3,'warehouse/na']]
- return ring(groups.map(([l,col,to])=>[l,list.filter(x=>place(x.p)===l).length,budgetColors[col],to]),'Parcels')
+function locationChart(rows){
+ const list=rows.filter(x=>!['done','waiting'].includes(x.zone))
+ const groups=[['china',2],['transit',1],['sa',0],['na',3]]
+ const wait=rows.filter(x=>x.zone==='waiting').length
+ return ring(groups.map(([zone,col])=>[zones[zone],list.filter(x=>x.zone===zone).length,budgetColors[col],'shipments/'+zone]),'Parcels')+
+ (wait?'<div class="pad">'+link('go:shipments/waiting',wait+' awaiting confirmation')+'</div>':'')
 }
 function stageRoute(s){
  const stops=[['CAN','Guangzhou',0],['JNB','Johannesburg',2],['WDH','Windhoek',4]]
@@ -57,8 +59,9 @@ function orderStrip(){
 function warehouseStrip(){
  const a=all(),groups=[['China','china','Guangzhou',db.cnFree],['Namibia','na','Windhoek',db.naFree]]
  return `<div class="warehouseStrip">${groups.map(([zone,url,city,free],k)=>{
+ const count=shipmentRows().filter(x=>x.zone===url).length
  const rows=a.filter(x=>place(x.p)===zone),n=rows.filter(x=>age(x.p,!!k)>free).length
- return btn('go:warehouse/'+url,wave+`<div class="between"><div class="eyebrow">${I('Warehouse')} ${zone}</div>${I('ArrowUpRight')}</div><h2>${city}</h2><div class="row"><b>${rows.length} parcels</b><span>·</span>${kg(sum(rows,x=>x.p.weight))}<span class="lateTotal">${db.configured?n+" past free storage":""}</span></div>`,'','depot tile'+(k?3:0))
+ return btn('go:warehouse/'+url,wave+`<div class="between"><div class="eyebrow">${I('Warehouse')} ${zone}</div>${I('ArrowUpRight')}</div><h2>${city}</h2><div class="row"><b>${count} parcels</b>${count===rows.length?'<span>·</span>'+kg(sum(rows,x=>x.p.weight)):''}<span class="lateTotal">${db.configured?n+" past free storage":""}</span></div>`,'','depot tile'+(k?3:0))
  }).join('')}</div>`
 }
 let budgetMode='actual'

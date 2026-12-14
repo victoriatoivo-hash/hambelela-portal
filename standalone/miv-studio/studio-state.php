@@ -27,6 +27,12 @@ function studio_dates($dates,string $last=''): void {
     }
     studio_check(!empty($dates[0]));
 }
+function studio_collection(array $record): void {
+    if(empty($record['saCollection']))return;
+    $dates=$record['dates']??[];
+    $at=studio_time($record['saCollection']);
+    studio_check(!empty($dates[2])&&$dates[2]<=$at&&(empty($dates[3])||$at<=$dates[3]),'South Africa collection must fall between arrival and departure.');
+}
 function studio_rows(int $owner): array {
     $row=mt_table('miv_studio')?mt_row('SELECT revision,info FROM miv_studio WHERE owner_id=?',[$owner]):null;
     return ['revision'=>(int)($row['revision']??0),'data'=>$row?json_decode($row['info'],true,64,JSON_THROW_ON_ERROR):null];
@@ -45,10 +51,19 @@ function studio_photo(&$v,int $owner): void {
 function studio_check_state(array &$s,int $owner,array $old): void {
     foreach(['batches','orders','ledger','limits'] as $field)studio_check(is_array($s[$field]??null));
     foreach(['cnFree','naFree','cnFee','naFee'] as $field)studio_check(is_numeric($s[$field]??null)&&$s[$field]>=0);
+    foreach($s['contacts']??[] as $id=>$contact){
+        studio_check(ctype_digit((string)$id)&&is_array($contact));
+        if(($old['contacts'][$id]??null)===$contact)continue;
+        studio_check(mt_invoice((int)$id,$owner)!==null,'Invoice unavailable.');
+        studio_check(mt_text($contact['name']??'',240)!=='','Enter a contact name.');
+        mt_text($contact['phone']??'',80);
+        mt_text($contact['address']??'',600);
+    }
+    foreach($old['contacts']??[] as $id=>$_)studio_check(isset($s['contacts'][$id]),'Reload to include the current contacts.');
     $batches=[];$seen=[];
     foreach($s['batches'] as $b){
         studio_check(preg_match('/^MIV-\d{4}-\d{3,9}$/D',$b['id'])&&!isset($batches[$b['id']]));
-        studio_dates($b['dates']);
+        studio_dates($b['dates']);studio_collection($b);
         studio_check(is_int($b['cost'])&&$b['cost']>=0&&$b['departure']<=$b['sa']&&$b['sa']<=$b['na']);
         foreach(['departure','sa','na'] as $field)studio_check(preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d$/D',$b[$field]));
         $batches[$b['id']]=$b['dates'];
@@ -78,7 +93,7 @@ function studio_check_state(array &$s,int $owner,array $old): void {
             if($p['batch']!==''){
                 studio_check(isset($batches[$p['batch']]));
                 $d=$p['dates']??$batches[$p['batch']];
-                studio_dates($d,$p['at']);
+                studio_dates($d,$p['at']);studio_collection($p);
                 if(!empty($p['notice']))studio_check($d[6]&&studio_time($p['notice'])>=$d[6]);
                 if(!empty($p['handover'])){
                     studio_check($d[6]&&studio_time($p['handover']['at'])>=($p['notice']??$d[6]));

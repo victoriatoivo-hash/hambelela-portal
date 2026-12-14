@@ -63,6 +63,11 @@ require __DIR__.'/public'.$path;`);
     await a('edit:'+id);await fill({price1:30});await submit()
     assert.equal(await ev('db.orders[0].q.items[1].price'),35)
     assert.equal(await ev('db.orders[0].invoice.items[1].price'),30)
+    for(const kind of ['Invoice','Quote']){
+      const [file]=await Promise.all([p.waitForEvent('download'),a('download:'+id+':'+kind)])
+      assert(file.suggestedFilename().endsWith('.pdf'))
+      assert.equal(await p.locator('dialog[open]').count(),0)
+    }
     const pdf=async(kind,orderId)=>{
       assert.equal(new URL(p.url()).pathname,'/planner.php')
       assert.equal(await p.locator('.document').count(),1)
@@ -108,7 +113,9 @@ require __DIR__.'/public'.$path;`);
     await submit()
     const tail=id+':P'+id+'-2'
     await a('exception:'+tail);await a('hold:'+tail)
-    for(let i=1;i<=6;i++){await a('event:'+bid+':'+i);await submit()}
+    for(let i=1;i<=6;i++){
+      if(i===3){await a('event:'+bid+':sa');await a('when:now');await submit()}
+      await a('event:'+bid+':'+i);await a('when:now');await submit()}
     assert.deepEqual(await ev('db.orders[0].parcels.map(stage)'),[6,0])
     await a('exception:'+tail);await a('sync:'+tail);await submit()
     await go('warehouse/ready')
@@ -123,7 +130,7 @@ require __DIR__.'/public'.$path;`);
     await p.locator('#mtLookupForm button').click()
     await p.waitForSelector('.studioHistory')
     const summary=await p.locator('body').innerText()
-    assert(summary.includes('Collected')&&!summary.includes('RC-100')&&!summary.includes('TRACK800')&&!summary.includes('Test Customer'))
+    assert(summary.includes('Collected in South Africa')&&summary.includes('Collected')&&!summary.includes('RC-100')&&!summary.includes('TRACK800')&&!summary.includes('Test Customer'))
     console.log('Verified warehouse, batch, hold and public tracking')
     await go('home')
     for(const width of [320,390,768,1024,1440]){
@@ -134,6 +141,68 @@ require __DIR__.'/public'.$path;`);
        assert(!await ev("document.body.innerText.includes('NaN')"))
      }
     }
+    // Create a shipment through the existing tracker to verify pre-Studio records.
+    const past=await ev("stamp(-4).slice(0,10)"),yesterday=await ev("stamp(-1).slice(0,10)")
+    await go('orders')
+    await a('new')
+    await fill({customer:'Existing Customer',phone:'12345',name0:'Scarf',weight0:.5,price0:20})
+    await submit()
+    const archiveId=await ev('key')
+    await a('issue:'+archiveId);await fill({at:past});await submit()
+    const archiveInvoice=await ev('order(key).original.id'),trackingNumber=await ev('order(key).number')
+    await a('pay:'+archiveId);await fill({at:past+'T08:15'});await submit()
+    const send=async data=>{const res=await p.request.post(url+'/shipments.php',{form:{csrf,invoice_id:archiveInvoice,studio:1,...data}});assert.equal(res.status(),200,await res.text())}
+    const archiveParcel=await ev('order(key).routes[0].id')
+    const parcel=archiveId+':'+archiveParcel
+    const advance=async(stage,clock)=>{
+      const version=await ev('order(key).routes[0].version')
+      await send({action:'update',stage,clock,day:past,parcel_id:archiveParcel,version,note:'Previous dispatch'})
+      await p.reload();await wait()
+    }
+    await advance('ordered','09:15')
+    const tools=await (await p.request.get(url+'/shipments.php?id='+archiveInvoice+'&tools=receiving')).text()
+    const line_key=tools.match(/name="line_key" value="([a-z0-9]+)"/)[1]
+    await send({action:'receive_item',line_key,quantity:1,received_before:0,received_on:past})
+    await send({action:'allocate_items',parcel_id:archiveParcel,version:await ev('order(key).routes[0].version'),['allocation['+line_key+']']:1})
+    await p.reload();await wait()
+    await advance('shipped','10:00')
+    await advance('arrived_sa','14:10')
+    await p.goto(url+'/shipments.php?id='+archiveInvoice)
+    await p.waitForURL('**/planner.php#shipment/'+archiveInvoice);await wait()
+    await a('contact:'+archiveId)
+    await fill({name:'Customer Contact',phone:'11111',address:'Counter 2'})
+    await submit()
+    await go('home');await a('go:shipments/sa')
+    assert((await p.locator('#results').innerText()).includes('Customer Contact'))
+    await p.screenshot({path:'/tmp/ship-list.png'})
+    await a('go:shipment/'+archiveInvoice)
+    await p.screenshot({path:'/tmp/ship-detail.png',fullPage:true})
+    await a('tools:'+parcel)
+    await p.waitForSelector('.receivingTools .mt-parcel-items')
+    await a('close')
+    await a('milestone:'+parcel+':collected_sa')
+    assert.equal(await p.locator('[name=at]').inputValue(),'')
+    await a('when:yesterday')
+    assert((await p.locator('[name=at]').inputValue()).startsWith(yesterday))
+    await fill({at:yesterday+'T13:20'})
+    await submit()
+    await a('correct:'+parcel+':collected_sa')
+    await fill({at:yesterday+'T13:05',reason:'Actual time from receipt'})
+    await submit()
+    await p.reload();await wait()
+    assert.deepEqual(await ev('db.orders.find(x=>x.original?.id===Number(key)).routes[0].times.collected_sa'),[yesterday,'13:05'])
+    for(const width of [320,390,1024]){
+      await p.setViewportSize({width,height:844})
+      assert(await ev('document.documentElement.scrollWidth<=innerWidth+1'),'shipment detail overflow '+width)
+    }
+    await p.goto(url+'/tracking')
+    if(await p.getByText("Track another invoice").isVisible())await p.getByText("Track another invoice").click()
+    await p.locator('[name=number]').fill(trackingNumber)
+    await p.locator('#mtLookupForm button').click()
+    await p.waitForSelector('.mt-confirmed-timeline')
+    const customerText=await p.locator('body').innerText()
+    assert(customerText.includes('13:05 CAT')&&customerText.includes('Collected in South Africa')&&!customerText.includes('Counter 2'))
+    console.log('Verified shipment locations, previous parcels, delivery contacts and backdated SA tracking')
     await go('more')
     await a('bankSettings')
     assert.equal(await p.locator('[name=bank]').inputValue(),'Test Bank')
