@@ -203,6 +203,10 @@ function activityHistory(o){
  if(o.ordered)list.push({at:o.ordered,text:o.invoice.service==='goods'?'Order placed':'Supplier order confirmed'})
  for(const p of o.parcels){
   list.push({at:p.at,text:p.id+' · Received in China'})
+  for(const k of saStops){
+   const item=saFor(p)?.saEvents?.[k]
+   if(item)list.push({at:item.at,text:p.id+' · '+db.milestones[k]})
+  }
   if(collectionFor(p))list.push({at:collectionFor(p),text:p.id+' · Collected in South Africa'})
   dates(p).forEach((at,i)=>{if(at)list.push({at,text:p.id+' · '+stages[i]})})
   if(p.notice)list.push({at:p.notice,text:'Collection notice recorded'})
@@ -349,19 +353,19 @@ function transact(a,o,k){
 
 function warehouse(){
  const loc=key||'china'
- return `${warehouseStrip()}<div class="between wrap">${tab([['china','China'],['wait','Awaiting arrival'],['na','Namibia'],['ready','Ready for collection'],['late','Overdue']],loc,'warehouse/')}${search('Customer or tracking no.')}</div>
- <div class="between wrap"><div class="small">${!db.configured?'Storage fees are off. Set your rates to enable them.':['china','wait'].includes(loc)?'China · '+db.cnFree+' days free, then N$ '+db.cnFee:'Namibia · '+db.naFree+' days free, then N$ '+db.naFee}${db.configured?' per parcel per day':''}</div>${btn('settings:storage','Storage settings','Settings','link')}</div><div class="grid" id="results">${warehouseList()}</div>`
+ return `${warehouseStrip()}<div class="between wrap">${tab([['china','China'],['wait','Awaiting arrival'],['sa','South Africa'],['na','Namibia'],['ready','Ready for collection'],['late','Overdue']],loc,'warehouse/')}${search('Customer or tracking no.')}</div>
+ <div class="between wrap"><div class="small">${loc==='sa'?'South Africa · Warehouse and collection':!db.configured?'Storage fees are off. Set your rates to enable them.':['china','wait'].includes(loc)?'China · '+db.cnFree+' days free, then N$ '+db.cnFee:'Namibia · '+db.naFree+' days free, then N$ '+db.naFee}${db.configured&&loc!=='sa'?' per parcel per day':''}</div>${btn('settings:storage','Storage settings','Settings','link')}</div><div class="grid" id="results">${warehouseList()}</div>`
 }
 function warehouseList(){
  const loc=key||'china'
  const older=shipmentRows().filter(x=>x.r&&customerSearch(x.o)&&(loc==='ready'?x.ready:loc==='wait'?x.zone==='waiting':x.zone===loc))
- const historyCards=older.map(({o,label,status,at})=>`<section class="card pad shipCard"><div class="row">${avatar(contact(o).name,o.id)}<div class="grow"><h2>${e(contact(o).name)}</h2><small>${inv(o)} · ${e(label)}</small></div></div><div class="shipBand tile3">${wave}<div><b>${e(status)}</b><small>${dt(at)}</small></div></div>${btn('go:'+shipmentLink(o),'Manage shipment','Plane','btn dark')}</section>`).join('')
+ const historyCards=older.map(({o,label,status,at,estimate})=>`<section class="card pad shipCard"><div class="row">${avatar(contact(o).name,o.id)}<div class="grow"><h2>${e(contact(o).name)}</h2><small>${inv(o)} · ${e(label)}</small></div></div><div class="shipBand tile3">${wave}<div><b>${e(status)}</b><small>${dt(at)}</small>${pickupText(estimate)}</div></div>${btn('go:'+shipmentLink(o),'Manage shipment','Plane','btn dark')}</section>`).join('')
  if(loc==='wait')return historyCards+ db.orders.filter(o=>match(o)&&o.ordered&&remaining(o)>0).map(o=>`<div class="card pad"><div class="row gap">${avatar(doc(o).name,o.id)}<div class="grow"><b>${e(doc(o).name)}</b><small>${ref(o)} · ${received(o)} of ${totalQty(o)} received</small></div></div><div class="between">${btn('receive:'+o.id,'Receive items','Plus','btn yellow')}${link('go:order/'+o.id,'Order')}</div></div>`).join('')||empty('All expected items received','Check')
- return historyCards+all().filter(({o,p})=>customerSearch(o)&&(loc==='china'?place(p)==='China':loc==='na'?place(p)==='Namibia':stage(p)===6&&(loc!=='late'||db.configured&&age(p,true)>db.naFree))).map(({p,o})=>`<section class="card pad">${btn('go:order/'+o.id,`${avatar(doc(o).name,o.id)}<div class="grow"><h2>${e(doc(o).name)}</h2><small>${ref(o)} · ${received(o)}/${totalQty(o)} items received</small></div>${I('ChevronRight')}`,'','row block rowBtn')}${parcelBlock(o,p)}</section>`).join('')||empty('No parcels in this view','Boxes')
+ return historyCards+all().filter(({o,p})=>customerSearch(o)&&(loc==='china'?place(p)==='China':loc==='na'?place(p)==='Namibia':loc==='sa'?stage(p)===2:stage(p)===6&&(loc!=='late'||db.configured&&age(p,true)>db.naFree))).map(({p,o})=>`<section class="card pad">${btn('go:order/'+o.id,`${avatar(doc(o).name,o.id)}<div class="grow"><h2>${e(doc(o).name)}</h2><small>${ref(o)} · ${received(o)}/${totalQty(o)} items received</small></div>${I('ChevronRight')}`,'','row block rowBtn')}${parcelBlock(o,p)}</section>`).join('')||empty('No parcels in this view','Boxes')
 }
 function parcelBlock(o,p){
  const na=stage(p)>=4,china=stage(p)<1,late=db.configured&&age(p,na)>(na?db.naFree:db.cnFree),done=p.handover,id=o.id+':'+p.id
- const label=done?done.type:stage(p)===2&&collectionFor(p)?'Collected in South Africa':stage(p)===-1?late?'Storage review':remaining(o)?'Awaiting items':'Ready to ship':states[stage(p)]
+ const label=done?done.type:stage(p)===2&&batchSaStatus(saFor(p))?batchSaStatus(saFor(p)).status:stage(p)===-1?late?'Storage review':remaining(o)?'Awaiting items':'Ready to ship':states[stage(p)]
  return `<div class="separate sp"><div class="between gap sp wrap"><h3>${p.id} · ${kg(p.weight)}</h3>${pill(label,done?'mint':late?'orange':china?'honey':'blue')}</div>
  <div class="row">${p.photo?btn('photo:'+id,`<img class="photo" src="${e(p.photo)}" alt="View parcel photograph">`):''}<div class="grow"><b>${p.qty.map((n,k)=>n?n+' × '+e(items(o)[k].name):'').filter(Boolean).join(', ')}</b><small>${e(p.tracking)} · ${dt(p.at)}</small>
  <small>${na?'Windhoek · '+e(p.bin||'No shelf assigned'):china?'Guangzhou · '+e(p.loc):stage(p)===2?'South Africa':'In transit'}${na||china?' · '+age(p,na)+' days stored':''}</small></div></div>
@@ -421,7 +425,7 @@ function assign(o,p){
    if(list.some(x=>x.at>v.repack))return fail('Packing must follow the arrival time.')
    b.dates[0]=v.repack
   }
-  for(const x of list){x.batch=b?.id||'';delete x.dates;delete x.saCollection;log(o,x.id+(b?' assigned to '+b.id:' returned to storage'))}
+  for(const x of list){x.batch=b?.id||'';clearSeparateDates(x);log(o,x.id+(b?' assigned to '+b.id:' returned to storage'))}
   save('Allocation updated','order/'+o.id)
  })
 }
@@ -447,10 +451,13 @@ function batchCards(batches){
  return btn('go:batch/'+b.id,`<div class="between wrap"><h2>${b.id}</h2>${pill(states[i],i===6?'mint':i?'blue':'honey')}</div><div class="airstrip tile${i===0?0:i>=6?3:2}">${wave}${stageRoute(i)}</div><small>${batchSummary(b)}</small><div class="between sp small"><span>${i?'Latest · '+dt(b.dates[i]):'Departs · '+dt(b.departure)}</span>${I('ChevronRight')}</div>`,'','card pad tap')
  }).join('')
 }
-function timeline(rows,edit='',collection=-1){
+function timeline(rows,edit,collection=-1,scope='',last=-1){
  const index=rows.findLastIndex(r=>r[1])
- const action=i=>collection<0?i:i===collection?'sa':i>collection?i-1:i
- return `<div class="timeline">${rows.map(([label,at,hint],i)=>`<div class="event ${at?'done':i===index+1?'now':'next'}"><span class="pin">${at?I('Check'):i===index+1?I('Clock'):''}</span><div class="between"><div class="grow"><b>${e(label)}</b><small>${at?dt(at):e(hint||'Pending')}</small></div>${edit&&(i<=index+1||collection>=0&&i===collection+1)?btn(edit+':'+action(i),at?'Edit':'Record',at?'Pencil':'Plus','link'):''}</div></div>`).join('')}</div>`
+ return `<div class="timeline">${rows.map(([label,at,hint,k],i)=>{
+  const enabled=i<=index+1||collection>=0&&i===collection+1
+  const canRemove=at&&scope&&(typeof k==='string'||k===last&&k>1&&k<6&&(k!==2||collection===3&&!rows[3][1]))
+  return `<div class="event ${at?'done':i===index+1?'now':'next'}"><span class="pin">${at?I('Check'):i===index+1?I('Clock'):''}</span><div class="between"><div class="grow"><b>${e(label)}</b><small>${at?dt(at):e(hint||'Pending')}</small></div><div class="updateActions">${enabled?btn(edit+':'+k,at?'Edit':'Record',at?'Pencil':'Plus','link'):''}${canRemove?removeButton('dropBatch:'+scope+':'+k,label):''}</div></div></div>`
+ }).join('')}</div>`
 }
 function batchView(b){
  const list=members(b),s=currentStage(b)
@@ -488,7 +495,7 @@ function changeEvent(b,i,p=null){
   const next=[...d];next[i]=v.at
   if(!list.length&&!p&&i>0&&!members(b).length)return fail('Add parcels before dispatch.')
   if(list.some(({p:x})=>x.handover&&fees({...x,dates:next})!==x.finalFee))return fail('This correction changes a completed parcel’s storage fee.')
-  if(p){if(picked)p.saCollection=picked;p.dates=next}else b.dates=next
+  if(p){separateParcel(p);p.dates=next}else b.dates=next
   if(d[i])for(const entry of list)log(orderFor(entry.p),entry.p.id+' · '+stages[i]+' corrected from '+dt(d[i]))
   save('Tracking updated')
 
@@ -498,7 +505,7 @@ const orderFor=p=>db.orders.find(o=>o.parcels.includes(p))
 function exception(o,p){
  const d=dates(p),b=batch(p.batch)
  show('Parcel '+p.id,`<div class="pad stack"><div class="note honey">${p.dates?'This parcel has separate updates. Batch changes will skip it.':'Hold this parcel at its current step or record a separate update. The rest of the shipment continues together.'}</div>
- ${shipmentTimeline(p.dates?p:{dates:d,saCollection:collectionFor(p)},'parcelEvent:'+p.id)}
+ ${shipmentTimeline(saFor(p),'parcelEvent:'+p.id)}
  <div class="actions">${p.dates?btn('sync:'+o.id+':'+p.id,'Rejoin batch timeline','RefreshCw'):btn('hold:'+o.id+':'+p.id,'Hold here','Clock','btn yellow') }
  ${stage(p)<1?btn('assign:'+o.id+':'+p.id,'Change shipment','Plane'):''}</div></div>`)
 }
@@ -589,18 +596,23 @@ function click(a){
  }
  case 'batchForm':batchForm(b);break
  case 'allocate':allocate(b);break
- case 'event':if(k==='sa')collectionEvent(b,false);else changeEvent(b,+k);break
+ case 'dropBatch':{
+  const individual=id==='parcel',x=individual?all().find(y=>y.p.id===k)?.p:batch(k)
+  if(x)batchSaEvent(x,individual,a.split(':')[3],true)
+  break
+ }
+ case 'event':if(saStops.includes(k))batchSaEvent(b,false,k);else if(k==='sa')collectionEvent(b,false);else changeEvent(b,+k);break
  case 'progress':{
   const x=o.parcels.find(x=>stage(x)<6)
   if(x.dates)exception(o,x);else nav('batch/'+x.batch)
   break
  }
- case 'parcelEvent':{const x=all().find(y=>y.p.id===id);if(k==='sa')collectionEvent(x.p,true);else changeEvent(batch(x.p.batch),+k,x.p);break}
+ case 'parcelEvent':{const x=all().find(y=>y.p.id===id);if(saStops.includes(k))batchSaEvent(x.p,true,k);else if(k==='sa')collectionEvent(x.p,true);else changeEvent(batch(x.p.batch),+k,x.p);break}
  case 'exception':exception(o,p);break
- case 'hold':if(collectionFor(p))p.saCollection=collectionFor(p);p.dates=[...dates(p)];log(o,p.id+' held separately');save('Parcel held at its current step');break
+ case 'hold':separateParcel(p);log(o,p.id+' held separately');save('Parcel held at its current step');break
  case 'sync':{
   if(batch(p.batch).dates[0]<p.at||p.notice&&(!batch(p.batch).dates[6]||batch(p.batch).dates[6]>p.notice)){show('Check dates','<p class="pad">The batch dates conflict with this parcel’s history.</p>');break}
-  form('Rejoin shipment','Replace this parcel’s separate dates with the current batch timeline?','Rejoin shipment',()=>{delete p.dates;delete p.saCollection;log(o,p.id+' rejoined shipment');save()});break
+  form('Rejoin shipment','Replace this parcel’s separate dates with the current batch timeline?','Rejoin shipment',()=>{clearSeparateDates(p);log(o,p.id+' rejoined shipment');save()});break
  }
  case 'settings':settings(id);break
  case 'movement':movement(id);break

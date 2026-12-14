@@ -28,10 +28,24 @@ function studio_dates($dates,string $last=''): void {
     studio_check(!empty($dates[0]));
 }
 function studio_collection(array $record): void {
-    if(empty($record['saCollection']))return;
     $dates=$record['dates']??[];
-    $at=studio_time($record['saCollection']);
-    studio_check(!empty($dates[2])&&$dates[2]<=$at&&(empty($dates[3])||$at<=$dates[3]),'South Africa collection must fall between arrival and departure.');
+    $events=$record['saEvents']??[];
+    $keys=['warehouse_sa','still_warehouse_sa','awaiting_collection_sa'];
+    studio_check(is_array($events)&&!array_diff(array_keys($events),$keys));
+    $last=$dates[2]??'';
+    foreach($keys as $key){
+        if(!isset($events[$key]))continue;
+        $at=studio_time($events[$key]['at']??null);
+        studio_check($last&&$last<=$at,'South Africa warehouse updates must follow arrival and earlier updates.');
+        if($key==='awaiting_collection_sa')mt_pickup_time($events[$key]['estimate']??null,$at);
+        $last=$at;
+    }
+    if(!empty($record['saCollection'])){
+        $at=studio_time($record['saCollection']);
+        studio_check($last&&$last<=$at,'Collection must follow the South Africa warehouse updates.');
+        $last=$at;
+    }
+    studio_check(empty($dates[3])||$last<=$dates[3],'South Africa warehouse updates must precede departure.');
 }
 function studio_rows(int $owner): array {
     $row=mt_table('miv_studio')?mt_row('SELECT revision,info FROM miv_studio WHERE owner_id=?',[$owner]):null;

@@ -96,7 +96,7 @@ update('planner-state.php',[
  ["foreach(mt_stage_times($p) as $stage",`$times=mt_stage_times($p);
             $hasActivity=(bool)$times||!in_array($p['stage'],['paid','awaiting'],true)||
                 mt_row('SELECT 1 FROM miv_tracking_events WHERE parcel_id=? LIMIT 1',[$p['id']])!==null;
-            $routes[]=studio_parcel_details((int)$p['id'])+['hasActivity'=>$hasActivity,'id'=>(int)$p['id'],'label'=>$p['label'],'stage'=>$p['stage'],'version'=>(int)$p['version'],'times'=>(object)$times,'eta_sa'=>$p['eta_sa'],'eta_na'=>$p['eta_na'],'ship_on'=>$p['ship_on'],'delay'=>$p['delay']];
+            $routes[]=studio_parcel_details((int)$p['id'])+['pickupEta'=>mt_pickup_eta($p),'hasActivity'=>$hasActivity,'id'=>(int)$p['id'],'label'=>$p['label'],'stage'=>$p['stage'],'version'=>(int)$p['version'],'times'=>(object)$times,'eta_sa'=>$p['eta_sa'],'eta_na'=>$p['eta_na'],'ship_on'=>$p['ship_on'],'delay'=>$p['delay']];
             foreach($times as $stage`],
  ["'ok'=>true,'invoices'=>","'ok'=>true,'stages'=>mt_stages(),'orderDetails'=>studio_order_details($orders,$owner),'invoices'=>"],
  ["'enabled'=>(bool)$t", "'enabled'=>(bool)$t,'paidOn'=>$t['paid_on']??null,'inProgress'=>$t&&mt_order_started($i['id']),'routes'=>$routes,'version'=>$t['version']??0,'receiving'=>$receiving,'received'=>$receiving['received']??0"]

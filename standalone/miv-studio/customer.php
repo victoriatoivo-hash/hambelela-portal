@@ -19,14 +19,22 @@ function studio_customer(array $i,array $t): bool {
     foreach($job['parcels'] as $n=>$p){
         $batch=$batches[$p['batch']]??null;
         $dates=$p['dates']??$batch['dates']??[];
+        $route=isset($p['dates'])?$p:$batch;
         echo '<section class="miv-card studioHistory"><h3>Parcel '.($n+1).'</h3><ol class="mt-timeline mt-confirmed-timeline">';
         $print('Received at China warehouse',$p['at']);
         foreach($labels as $k=>$label){
             $print($label,$dates[$k]??null);
-            if($k===2)$print('Collected in South Africa',isset($p['dates'])?($p['saCollection']??null):($batch['saCollection']??null));
+            if($k===2){
+                foreach(['warehouse_sa','still_warehouse_sa','awaiting_collection_sa'] as $key)
+                    $print(mt_label($key),$route['saEvents'][$key]['at']??null);
+                $print('Collected in South Africa',$route['saCollection']??null);
+            }
         }
         if(isset($p['handover']))$print($p['handover']['type']==='Collected'?'Collected':'Delivered',$p['handover']['at']);
         echo '</ol>';
+        $pickup=$route['saEvents']['awaiting_collection_sa']['estimate']??null;
+        if($pickup&&empty($route['saCollection'])&&empty($dates[3]))
+            echo '<div class="mt-customer-eta"><small>Estimated collection in South Africa</small><strong>'.h(mt_display(substr($pickup,0,10)).' · '.substr($pickup,11,5)).' CAT</strong></div>';
         if($batch&&!isset($p['dates'])&&empty($dates[4])){
             $eta=empty($dates[1])?'departure':(empty($dates[2])?'sa':'na');
             echo '<div class="mt-customer-eta"><small>'.['departure'=>'Expected dispatch','sa'=>'Expected in South Africa','na'=>'Expected in Namibia'][$eta].'</small><strong>'.h(mt_display(substr($batch[$eta],0,10))).'</strong></div>';

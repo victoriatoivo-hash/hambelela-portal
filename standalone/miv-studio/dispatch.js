@@ -41,15 +41,16 @@ function dispatchPanel(o){
  return panel('Not yet shipped',lines+'<div class="actions sp">'+actions+'</div>',pill(state.pending+' pending','honey'))
 }
 function parcelItemForm(o,r,history,commit){
+ const correct=history&&r.contents.length>0
  const label=r?e(r.label):'New parcel'
  const mode=history?'history':'plan',stage=history?e(routeStatus(r))+' · '+dt(eventTime(r.times[r.stage])):'Not yet shipped'
  const head=`<div class="note mint">${label} · ${inv(o)}<small>${stage}</small></div>`
  const when=history?'<p>Shipped from China · '+dt(eventTime(r.times.shipped))+'</p>':field('Expected shipping date','ship_on',r?.ship_on||'','date')
- const extra=history?`<label class="row"><input type="checkbox" required name="verified" value="yes"><span>I confirm these were the contents of ${label}. This is a one-time confirmation. Existing dates stay unchanged.</span></label>`:'<small>The expected date is visible to the customer. Mark this parcel shipped when it leaves China.</small>'
+ const extra=history?`${correct?'<p>Untick any item that was included by mistake. It will return to Not yet shipped. Keep at least one item in the parcel.</p>'+field('Reason for correction','reason'):''}<label class="row"><input type="checkbox" required name="verified" value="yes"><span>I confirm these were the contents of ${label}. The invoice, depot receipts and shipment dates stay unchanged.</span></label>`:'<small>The expected date is visible to the customer. Mark this parcel shipped when it leaves China.</small>'
  let send
- const f=form(history?'Confirm parcel contents':'Plan shipment',head+when+dispatchPicker(o,r,mode)+extra,history?'Confirm items':'Save plan',v=>send({
-  action:history?'confirm_contents':'plan_dispatch',
-  ...(history?{verified:v.verified,note:'Confirmed the items carried in this previously tracked parcel.'}:{ship_on:v.ship_on})
+ const f=form(correct?'Correct parcel items':history?'Confirm parcel contents':'Plan shipment',head+when+dispatchPicker(o,r,mode)+extra,history?'Confirm items':'Save plan',v=>send({
+  action:correct?'correct_contents':history?'confirm_contents':'plan_dispatch',
+  ...(history?{verified:v.verified,note:correct?v.reason:'Confirmed the items carried in this previously tracked parcel.'}:{ship_on:v.ship_on})
  }))
  send=wireDispatch(f,o,r,commit,mode)
 }
@@ -57,13 +58,13 @@ function dispatchPicker(o,r,mode='ship'){
  const history=mode==='history',plan=mode==='plan'
  const state=o.receiving.dispatch
  if(!history&&state.pending===null)return '<div class="note honey">Review the earlier parcel contents and receipts before shipping more items.</div>'
- const lines=pendingLines(o)
+ const lines=history?o.receiving.lines:pendingLines(o)
  const rows=lines.map(l=>{
   const assigned=r?.contents.find(x=>x.key===l.key)?.qty||0
-  const available=l.received-l.allocated+assigned,max=plan?available:l.qty-l.allocated+assigned
+  const available=l.received-l.allocated+assigned,max=plan||history&&r.contents.length?available:l.qty-l.allocated+assigned
   const name=e(l.name)
   if(!max)return '<small>'+name+(plan&&l.qty>l.received?' · Awaiting depot receipt':' · Assigned to another parcel')+'</small>'
-  const checked=!history&&(assigned||lines.length===1)
+  const checked=assigned||!history&&lines.length===1
   return `<div class="pickLine" data-key="${l.key}" data-available="${available}">
    <div class="row"><label class="row grow"><input type="checkbox" ${checked?'checked':''}><span class="grow">${name}<small>${available} of ${max} ready at depot</small></span></label>
    <input type="number" aria-label="Quantity for ${name}" value="${assigned||max}" inputmode="numeric" min="1" max="${max}" step="1" required ${max===1?'hidden':''}></div>

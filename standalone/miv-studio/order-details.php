@@ -28,7 +28,12 @@ function studio_receiving(array $invoice): array {
 
 function studio_parcel_details(int $id): array {
     $contents=array_map(fn($a)=>['key'=>$a['line_key'],'name'=>$a['item_name'],'qty'=>(int)$a['qty']],mt_allocations($id));
-    $notes=mt_rows("SELECT day,note FROM miv_tracking_events WHERE parcel_id=? AND note<>'' ORDER BY id DESC",[$id]);
+    $notes=[];$removed=[];
+    foreach(mt_events($id) as $event){
+        if($event['kind']==='retract'){$removed[$event['stage']]=true;continue;}
+        if($event['kind']==='stage'&&isset($removed[$event['stage']]))continue;
+        if($event['note']!=='')$notes[]=['day'=>$event['day'],'note'=>$event['note']];
+    }
     $photos=mt_table('miv_tracking_images')?mt_rows('SELECT f.id,e.day FROM miv_tracking_images f
         JOIN miv_tracking_events e ON e.id=f.event_id WHERE e.parcel_id=? ORDER BY f.id DESC',[$id]):[];
     return compact('contents','notes','photos');

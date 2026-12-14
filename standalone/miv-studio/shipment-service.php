@@ -31,7 +31,7 @@ if(isset($_POST['studio'])){
             http_response_code(403);throw new InvalidArgumentException('Refresh your session.');
         }
         $action=$_POST['action']??'';
-        if(!in_array($action,['confirm_contents','plan_dispatch','dispatch','update','pay','enable','parcel','correct_time','amend_history','receive_item','reverse_item','allocate_items','amend_receipt_date','historical_allocate','warehouse_photo','warehouse_withdraw','rotate'],true))
+        if(!in_array($action,['correct_contents','pickup_eta','retract_stage','confirm_contents','plan_dispatch','dispatch','update','pay','enable','parcel','correct_time','amend_history','receive_item','reverse_item','allocate_items','amend_receipt_date','historical_allocate','warehouse_photo','warehouse_withdraw','rotate'],true))
             throw new InvalidArgumentException('Unknown shipment action.');
         if($action==='update'&&isset($_POST['stage'])&&empty($_POST['clock']))
             throw new InvalidArgumentException('Choose the actual time of this update.');

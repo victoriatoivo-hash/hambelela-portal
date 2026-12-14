@@ -15,7 +15,41 @@ function mt_schema(): void {
  CREATE INDEX IF NOT EXISTS mt_warehouse_invoice_idx ON miv_tracking_warehouse_photos(invoice_id,visible);
  CREATE TABLE IF NOT EXISTS miv_tracking_item_allocations(parcel_id INTEGER NOT NULL REFERENCES miv_tracking_parcels(id),line_key TEXT NOT NULL,item_name TEXT NOT NULL,qty INTEGER NOT NULL CHECK(qty>0),PRIMARY KEY(parcel_id,line_key));");
 }
-function mt_stages(): array{return ['awaiting'=>'Awaiting payment confirmation','paid'=>'Payment received','ordered'=>'Order placed','scheduled'=>'Shipping scheduled','shipped'=>'Shipped from China','transit_sa'=>'In transit to South Africa','arrived_sa'=>'Arrived in South Africa','collected_sa'=>'Collected in South Africa','transit_na'=>'In transit to Namibia','border'=>'At border / NamRA customs','cleared'=>'Customs cleared','transit_depot'=>'In transit to depot','depot_collection'=>'Depot collection in progress','ready'=>'Arrived · Contact MIV Shipping','completed'=>'Handed over to customer'];}
+function mt_stages(): array{return ['awaiting'=>'Awaiting payment confirmation','paid'=>'Payment received','ordered'=>'Order placed','scheduled'=>'Shipping scheduled','shipped'=>'Shipped from China','transit_sa'=>'In transit to South Africa','arrived_sa'=>'Arrived in South Africa',
+ 'warehouse_sa'=>'At warehouse · South Africa','still_warehouse_sa'=>'Still at warehouse · South Africa','awaiting_collection_sa'=>'Awaiting collection · South Africa',
+ 'collected_sa'=>'Collected in South Africa','transit_na'=>'In transit to Namibia','border'=>'At border / NamRA customs','cleared'=>'Customs cleared','transit_depot'=>'In transit to depot','depot_collection'=>'Depot collection in progress','ready'=>'Arrived · Contact MIV Shipping','completed'=>'Handed over to customer'];}
+// Pickup estimates are local wall times in CAT. Never use a forecast as a
+// confirmed collection, or carry it forward after the parcel leaves SA.
+function mt_sa_warehouse(string $stage): bool{
+ return in_array($stage,['warehouse_sa','still_warehouse_sa','awaiting_collection_sa'],true);
+}
+function mt_pickup_time($value,string $actual): string{
+ if(!is_string($value)||!preg_match('/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/D',$value))
+  throw new InvalidArgumentException('Enter the estimated South Africa collection date and time.');
+ mt_date(substr($value,0,10),true);
+ if($value<$actual)throw new InvalidArgumentException('Estimated collection cannot precede the warehouse update.');
+ return $value;
+}
+function mt_pickup_eta(array $p): ?string{
+ if($p['stage']!=='awaiting_collection_sa')return null;
+ foreach(mt_events((int)$p['id']) as $e){
+  if($e['stage']!==$p['stage']||!in_array($e['kind'],['pickup_eta','stage'],true))continue;
+  return json_decode($e['after_json'],true)['pickup_eta']??null;
+ }
+ return null;
+}
+function mt_edit_pickup(array $i,array $t,array $in): void{
+ $p=mt_row('SELECT * FROM miv_tracking_parcels WHERE invoice_id=? AND id=?',[$i['id'],(int)($in['parcel_id']??0)]);
+ if(!$p||!mt_paid($i,$t)||(string)$p['version']!==(string)($in['version']??''))throw new InvalidArgumentException('Reload the parcel before changing the estimate.');
+ if($p['stage']!=='awaiting_collection_sa')throw new InvalidArgumentException('This parcel is not awaiting collection in South Africa.');
+ [$day,$clock]=mt_stage_times($p)[$p['stage']];
+ $old=mt_pickup_eta($p);
+ $new=mt_pickup_time($in['pickup_eta']??'', $day.'T'.($clock?:'00:00'));
+ if($old===$new)throw new InvalidArgumentException('Enter a different collection estimate.');
+ mt_exec("INSERT INTO miv_tracking_events(parcel_id,kind,stage,day,note,before_json,after_json,updated) VALUES(?,'pickup_eta',?,?,'',?,?,?)",
+  [$p['id'],$p['stage'],date('Y-m-d'),json_encode(['pickup_eta'=>$old]),json_encode(['pickup_eta'=>$new]),mt_now()]);
+ mt_exec('UPDATE miv_tracking_parcels SET version=version+1,updated=? WHERE id=?',[mt_now(),$p['id']]);
+}
 function mt_label(string $s): string{return mt_stages()[$s]??'Shipment update';}
 function mt_now(): string{return gmdate('c');}
 function mt_table(string $s): bool{$q=db()->prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");$q->execute([$s]);return (bool)$q->fetchColumn();}
@@ -48,6 +82,7 @@ function mt_stage_times(array $p): array{
  $times=[];
  foreach(array_reverse(mt_events((int)$p['id'])) as $e){
   $a=json_decode($e['after_json'],true);
+  if($e['kind']==='retract')unset($times[$e['stage']]);
   if($e['kind']==='stage')$times[$e['stage']]=[$e['day'],$a['actual_time']??null];
   if($e['kind']==='history')foreach(($a['milestones']??[]) as $stage=>$day){
    if(isset($a['times'][$stage])||($times[$stage][0]??null)!==$day)$times[$stage]=[$day,$a['times'][$stage]??null];
@@ -65,6 +100,37 @@ function mt_check_sequence(array $times): void{
   $lastDay=$day;if($clock!==null)$lastClock=$clock;
  }
 }
+// Corrections are append-only. Remove one event from the effective timeline,
+// preserving its original value, the reason and all unrelated parcel data.
+function mt_retract_stage(array $i,array $t,array $in): void{
+ $p=mt_row('SELECT * FROM miv_tracking_parcels WHERE invoice_id=? AND id=?',[$i['id'],(int)($in['parcel_id']??0)]);
+ if(!$p||!mt_paid($i,$t)||(string)$p['version']!==(string)($in['version']??''))throw new InvalidArgumentException('Reload the parcel before removing an update.');
+ $key=mt_text($in['milestone_key']??'',40);$reason=mt_text($in['reason']??'');
+ $times=mt_stage_times($p);
+ if(!isset($times[$key])||in_array($key,['paid','awaiting'],true)||$reason===''||($in['verified']??'')!=='yes')
+  throw new InvalidArgumentException('Confirm the update to remove and enter a reason.');
+ if($key==='shipped'&&$p['stage']!=='shipped')throw new InvalidArgumentException('Later transit or arrival records depend on dispatch. Correct those updates first.');
+ $before=['stage'=>$p['stage'],'milestone'=>$times[$key]];
+ unset($times[$key]);
+ $target=$p['stage'];
+ if($key===$target){
+  $target='paid';
+  foreach(mt_stages() as $k=>$label)if(isset($times[$k]))$target=$k;
+ }
+ if($key==='ordered'&&$p['stage']!=='ordered'&&$p['stage']!=='scheduled')
+  throw new InvalidArgumentException('This parcel has later shipment records. Edit the order time or remove the later updates first.');
+ if(($in['target']??null)!==$target)throw new InvalidArgumentException('Reload to confirm the current shipment status.');
+ $after=['stage'=>$target,'removed'=>$key];
+ mt_exec("INSERT INTO miv_tracking_events(parcel_id,kind,stage,day,note,before_json,after_json,updated) VALUES(?,'retract',?,?,?,?,?,?)",
+  [$p['id'],$key,date('Y-m-d'),$reason,json_encode($before,JSON_THROW_ON_ERROR),json_encode($after,JSON_THROW_ON_ERROR),mt_now()]);
+ mt_exec('UPDATE miv_tracking_parcels SET stage=?,version=version+1,updated=? WHERE id=?',[$target,mt_now(),$p['id']]);
+ if($key==='ordered'){
+  $summary=mt_receiving_summary($i);
+  if($summary['received']&&!mt_first_order($i['id']))throw new InvalidArgumentException('Depot receipts depend on this order. Edit the order time or correct the receipts first.');
+  foreach($summary['lines'] as $line)foreach(mt_active_receipts($line) as $e)mt_validate_receipt_day($i,$t,$e['received_on']);
+ }
+ mt_validate_dispatch_dates($i);
+}
 function mt_correct_time(array $i,array $t,array $in): void{
  $p=mt_row('SELECT * FROM miv_tracking_parcels WHERE invoice_id=? AND id=?',[$i['id'],(int)($in['parcel_id']??0)]);
  if(!$p||!mt_paid($i,$t)||(string)$p['version']!==(string)($in['version']??''))throw new InvalidArgumentException('Reload the parcel before correcting its time.');
@@ -72,6 +138,7 @@ function mt_correct_time(array $i,array $t,array $in): void{
  if(!isset($times[$stage])||$clock===null||$reason===''||$day<$t['paid_on'])throw new InvalidArgumentException('Choose a confirmed stage, actual date and time, and a correction reason.');
  [$oldDay,$oldTime]=$times[$stage];
  if($oldDay===$day&&$oldTime===$clock)throw new InvalidArgumentException('The time is already recorded.');
+ if($stage===$p['stage']&&($eta=mt_pickup_eta($p)))mt_pickup_time($eta,$day.'T'.$clock);
  $times[$stage]=[$day,$clock];mt_check_sequence($times);
  $snapshot=fn($d,$c)=>json_encode(['milestones'=>[$stage=>$d],'times'=>[$stage=>$c]],JSON_THROW_ON_ERROR);
  mt_exec("INSERT INTO miv_tracking_events(parcel_id,kind,stage,day,note,before_json,after_json,updated) VALUES(?,'history',?,?,?,?,?,?)",[$p['id'],$p['stage'],date('Y-m-d'),$reason,$snapshot($oldDay,$oldTime),$snapshot($day,$clock),mt_now()]);
@@ -161,7 +228,7 @@ function mt_prepare_plan(array $i,array $t,array $in): array{
 // Receipt changes and the actual contents are saved in the same transaction.
 // Confirming a previous arrival must leave the original stages and dates intact.
 function mt_prepare_dispatch(array $i,array $t,array $in): ?array{
- $id=$i['id'];$history=$in['action']==='confirm_contents';
+ $id=$i['id'];$correct=$in['action']==='correct_contents';$history=$correct||$in['action']==='confirm_contents';
  [$s,$state]=mt_checked_items($i,$t,$in,$history);
  $selection=$in['allocation']??null;
  if(!is_array($selection)||!$selection)throw new InvalidArgumentException('Select at least one item that shipped.');
@@ -193,7 +260,7 @@ function mt_prepare_dispatch(array $i,array $t,array $in): ?array{
   $units+=$n;
  }
  if($history){
-  mt_save_receiving($i,$t,['action'=>'historical_allocate','parcel_id'=>$parcel,'version'=>$p['version'],'allocation'=>$selection,
+  mt_save_receiving($i,$t,['action'=>$correct?'revise_allocation':'historical_allocate','parcel_id'=>$parcel,'version'=>$p['version'],'allocation'=>$selection,
    'verified'=>$in['verified']??'','note'=>$in['note']??'']);
   return null;
  }
@@ -223,12 +290,14 @@ function mt_save(int $id,int $owner,array $in,array $images=[]): void{
  mt_exec("UPDATE miv_tracking_parcels SET stage='paid',version=version+1,updated=? WHERE invoice_id=? AND stage='awaiting'",[mt_now(),$id]);return;
  }
  if($a==='warehouse_photo'||$a==='warehouse_withdraw'){mt_save_warehouse($i,$t,$in,$images);return;}
+ if($a==='pickup_eta'){mt_edit_pickup($i,$t,$in);return;}
+ if($a==='retract_stage'){mt_retract_stage($i,$t,$in);return;}
  if($a==='correct_time'){mt_correct_time($i,$t,$in);return;}
  if($a==='amend_history'){mt_amend_history($i,$t,$in);return;}
  if(in_array($a,['receive_item','reverse_item','allocate_items','amend_receipt_date','historical_allocate'],true)){mt_save_receiving($i,$t,$in);return;}
  if($a==='parcel'){mt_new_parcel($id,mt_paid($i,$t),mt_text($in['label']??'',100));return;}
  if($a==='plan_dispatch'){$in=mt_prepare_plan($i,$t,$in);$a='update';}
- if($a==='dispatch'||$a==='confirm_contents'){$in=mt_prepare_dispatch($i,$t,$in);if($in===null)return;$a='update';}
+ if($a==='dispatch'||$a==='confirm_contents'||$a==='correct_contents'){$in=mt_prepare_dispatch($i,$t,$in);if($in===null)return;$a='update';}
  if($a!=='update'||!mt_paid($i,$t))throw new InvalidArgumentException('Confirm full invoice payment before updating shipments.');
  $p=mt_row('SELECT * FROM miv_tracking_parcels WHERE id=? AND invoice_id=?',[(int)($in['parcel_id']??0),$id]);
  if(!$p||(string)($in['version']??'')!==(string)$p['version'])throw new InvalidArgumentException('Parcel changed. Reload before saving.');
@@ -236,7 +305,10 @@ function mt_save(int $id,int $owner,array $in,array $images=[]): void{
  if($kind==='stage'){
  $keys=array_keys(mt_stages());$old=array_search($p['stage'],$keys,true);$new=array_search($in['stage'],$keys,true);
  if($new===false||$old===false||$new<2||$new<=$old)throw new InvalidArgumentException('Choose a later shipment stage.');
- if($new>$old+1&&$note==='')throw new InvalidArgumentException('Explain any skipped stages.');
+ // These optional warehouse updates should never force a fictitious stop.
+ if($note==='')foreach(array_slice($keys,$old+1,$new-$old-1) as $skipped){
+  if(!mt_sa_warehouse($skipped))throw new InvalidArgumentException('Explain any skipped stages.');
+ }
  if($old<array_search('shipped',$keys,true)&&$new>=array_search('shipped',$keys,true)){
   $summary=mt_receiving_summary($i);
   if($summary['lines']){
@@ -259,6 +331,9 @@ function mt_save(int $id,int $owner,array $in,array $images=[]): void{
  $fields=array_flip(['stage','ship_on','eta_sa','eta_na','delay']);$before=array_intersect_key($p,$fields);$after=array_intersect_key($n,$fields);
  if($kind==='stage'&&($clock=mt_clock($day,$in['clock']??null))!==null){
   $times=mt_stage_times($p);$times[$n['stage']]=[$day,$clock];mt_check_sequence($times);$after['actual_time']=$clock;
+ }
+ if($kind==='stage'&&$n['stage']==='awaiting_collection_sa'){
+  $after['pickup_eta']=mt_pickup_time($in['pickup_eta']??'', $day.'T'.($after['actual_time']??'00:00'));
  }
  if($kind==='eta'&&$before===$after&&!$note&&!$images)throw new InvalidArgumentException('Enter a date, note or photo.');
  mt_exec('UPDATE miv_tracking_parcels SET stage=?,ship_on=?,eta_sa=?,eta_na=?,delay=?,version=version+1,updated=? WHERE id=?',[$n['stage'],$n['ship_on'],$n['eta_sa'],$n['eta_na'],$n['delay'],mt_now(),$p['id']]);
@@ -283,8 +358,9 @@ function mt_photo(int $photo,int $invoice): void{$r=mt_row('SELECT f.content FRO
 function mt_display(?string $s): string{return $s?date('j M Y',strtotime($s)):'Not confirmed';}
 function mt_updated(string $s): string{return (new DateTimeImmutable($s))->setTimezone(new DateTimeZone('Africa/Windhoek'))->format('j M Y · H:i');}
 function mt_history(array $p,string $url,bool $private=true): void{
- foreach(mt_events((int)$p['id']) as $e){$title=['stage'=>mt_label($e['stage']),'eta'=>'Expected dates updated','delay'=>'Shipment delayed','resume'=>'Delay resolved','photo'=>'Shipment photos added','history'=>'Historical milestone dates amended','allocation'=>'Historical parcel contents confirmed'][$e['kind']]??'Update';echo '<li><strong>'.h($title).'</strong><small>'.h(mt_display($e['day'])).' · Posted '.h(mt_updated($e['updated'])).'</small>';
+ foreach(mt_events((int)$p['id']) as $e){$title=['stage'=>mt_label($e['stage']),'retract'=>'Removed update · '.mt_label($e['stage']),'pickup_eta'=>'Estimated collection updated','eta'=>'Expected dates updated','delay'=>'Shipment delayed','resume'=>'Delay resolved','photo'=>'Shipment photos added','history'=>'Historical milestone dates amended','allocation_correction'=>'Parcel contents corrected','allocation'=>'Historical parcel contents confirmed'][$e['kind']]??'Update';echo '<li><strong>'.h($title).'</strong><small>'.h(mt_display($e['day'])).' · Posted '.h(mt_updated($e['updated'])).'</small>';
  $record=json_decode($e['after_json'],true);if(!empty($record['actual_time']))echo '<small>Actual time: '.h($record['actual_time']).' CAT</small>';
+ if(!empty($record['pickup_eta']))echo '<small>Estimated collection · '.h(str_replace('T',' ',$record['pickup_eta'])).' CAT</small>';
  if($e['kind']==='history'&&!empty($record['times'])){ $prior=json_decode($e['before_json'],true);foreach($record['times'] as $k=>$v)echo '<small>'.h(mt_label($k)).': '.h(($prior['milestones'][$k]??'').' '.($prior['times'][$k]??'')).' → '.h($record['milestones'][$k].' '.$v).' CAT</small>'; }
  if($private&&$e['note'])echo '<p>'.nl2br(h($e['note'])).'</p>';
  $a=json_decode($e['before_json'],true);$b=json_decode($e['after_json'],true);
@@ -347,13 +423,14 @@ function mt_order_started(int $id): bool{
 function mt_save_receiving(array $i,array $t,array $in): void{
  if(!mt_paid($i,$t)||!mt_order_started($i['id']))throw new InvalidArgumentException('Confirm payment and record Order placed first.');
  $s=mt_receiving_summary($i);$a=$in['action']??'';
- if($a==='allocate_items'||$a==='historical_allocate'){
+ $correct=$a==='revise_allocation';
+ if($a==='allocate_items'||$a==='historical_allocate'||$correct){
   $p=mt_row('SELECT * FROM miv_tracking_parcels WHERE id=? AND invoice_id=?',[(int)($in['parcel_id']??0),$i['id']]);
   if(!$p||(string)($in['version']??'')!==(string)$p['version'])throw new InvalidArgumentException('Parcel changed. Reload before saving.');
-  $historical=$a==='historical_allocate';$existingRows=mt_allocations((int)$p['id']);
+  $historical=$correct||$a==='historical_allocate';$existingRows=mt_allocations((int)$p['id']);
   if($historical){
    $keys=array_keys(mt_stages());$pos=array_search($p['stage'],$keys,true);
-   if($pos===false||$pos<array_search('shipped',$keys,true)||$existingRows||($in['verified']??'')!=='yes'||!mt_text($in['note']??''))throw new InvalidArgumentException('Historical contents can only be recorded once for a previously dispatched parcel with no allocations. Confirm the actual contents and enter a reason.');
+   if($pos===false||$pos<array_search('shipped',$keys,true)||($correct?!$existingRows:(bool)$existingRows)||($in['verified']??'')!=='yes'||!mt_text($in['note']??''))throw new InvalidArgumentException($correct?'Confirm the corrected items and enter a reason.':'Historical contents can only be recorded once for a previously dispatched parcel with no allocations. Confirm the actual contents and enter a reason.');
    if(empty(mt_milestone_dates($p)['shipped']))throw new InvalidArgumentException('Record the actual shipping date first.');
   }elseif(!in_array($p['stage'],['paid','ordered','scheduled'],true))throw new InvalidArgumentException('Dispatched parcel contents cannot be changed.');
   if($s['review'])throw new InvalidArgumentException('Review unmatched or over-allocated invoice lines first.');
@@ -365,12 +442,13 @@ function mt_save_receiving(array $i,array $t,array $in): void{
    if($n>$max)throw new InvalidArgumentException('Parcel quantity exceeds confirmed, unallocated depot receipts.');
    if($n)$new[$key]=$n;
   }
+  if($correct&&$existing==$new)throw new InvalidArgumentException('Select the corrected items or quantities.');
   mt_exec('DELETE FROM miv_tracking_item_allocations WHERE parcel_id=?',[$p['id']]);
   foreach($new as $key=>$n)mt_exec('INSERT INTO miv_tracking_item_allocations(parcel_id,line_key,item_name,qty) VALUES(?,?,?,?)',[$p['id'],$key,$s['lines'][$key]['name'],$n]);
   if($historical){
    if(!$new)throw new InvalidArgumentException('Select at least one confirmed item.');
    mt_validate_dispatch_dates($i);
-   mt_exec('INSERT INTO miv_tracking_events(parcel_id,kind,stage,day,note,before_json,after_json,updated) VALUES(?,?,?,?,?,?,?,?)',[$p['id'],'allocation',$p['stage'],date('Y-m-d'),mt_text($in['note']??''),'{}',json_encode(['allocation'=>$new],JSON_THROW_ON_ERROR),mt_now()]);
+   mt_exec('INSERT INTO miv_tracking_events(parcel_id,kind,stage,day,note,before_json,after_json,updated) VALUES(?,?,?,?,?,?,?,?)',[$p['id'],$correct?'allocation_correction':'allocation',$p['stage'],date('Y-m-d'),mt_text($in['note']??''),json_encode(['allocation'=>$existing],JSON_THROW_ON_ERROR),json_encode(['allocation'=>$new],JSON_THROW_ON_ERROR),mt_now()]);
   }
   mt_exec('UPDATE miv_tracking_parcels SET version=version+1,updated=? WHERE id=?',[mt_now(),$p['id']]);return;
  }
@@ -450,15 +528,7 @@ function mt_render_allocations(array $i,array $p,bool $owner,bool $paid): void{
 // Milestone dates are a projection of immutable stage events plus audited amendments.
 // No date is inferred from the time a record was created or from a later stage.
 function mt_milestone_dates(array $p): array{
- $dates=[];
- foreach(array_reverse(mt_events((int)$p['id'])) as $e){
-  if($e['kind']==='stage'&&isset(mt_stages()[$e['stage']]))$dates[$e['stage']]=$e['day'];
-  if($e['kind']==='history'){
-   $after=json_decode($e['after_json'],true);
-   foreach(($after['milestones']??[]) as $k=>$day)if(isset(mt_stages()[$k])&&is_string($day))$dates[$k]=$day;
-  }
- }
- return $dates;
+ return array_map(fn($when)=>$when[0],mt_stage_times($p));
 }
 function mt_active_receipts(array $line): array{
  $reversed=[];foreach($line['events'] as $e)if($e['reverses']!==null)$reversed[(int)$e['reverses']]=true;
@@ -550,7 +620,7 @@ function mt_customer_timeline(array $i,array $t,bool $private): void{
  }
  usort($events,fn($a,$b)=>[$b['day'],$b['rank'],$b['id']]<=>[$a['day'],$a['rank'],$a['id']]);
  $headline=$events?$events[0]['title']:'No shipment updates yet';
- $moving=[];foreach($active as [$p,$name]){if(!empty(mt_milestone_dates($p)['shipped'])&&in_array($p['stage'],['shipped','transit_sa','arrived_sa','collected_sa','transit_na','border','cleared','transit_depot','depot_collection'],true))$moving[]=mt_label($p['stage']);}
+ $moving=[];foreach($active as [$p,$name]){if(!empty(mt_milestone_dates($p)['shipped'])&&in_array($p['stage'],['shipped','transit_sa','arrived_sa','warehouse_sa','still_warehouse_sa','awaiting_collection_sa','collected_sa','transit_na','border','cleared','transit_depot','depot_collection'],true))$moving[]=mt_label($p['stage']);}
  if($moving)$headline=count(array_unique($moving))===1?$moving[0]:'Shipments in progress';
  echo '<section class="miv-card mt-customer-history"><div class="mt-customer-heading"><small>SHIPMENT PROGRESS</small><h2>'.h($headline).'</h2><p>'.($events?'Confirmed updates from MIV Shipping.':'Updates will appear here once confirmed by MIV Shipping.').'</p></div>';
  $dispatch=mt_dispatch_state($i,$summary);
@@ -562,8 +632,9 @@ function mt_customer_timeline(array $i,array $t,bool $private): void{
   $eta=null;$label='';
   if($pos>=1&&$pos<4&&$p['ship_on']){$eta=$p['ship_on'];$label='Expected dispatch';}
   elseif($pos>=4&&$pos<6&&$p['eta_sa']){$eta=$p['eta_sa'];$label='Estimated arrival in South Africa';}
-  elseif($pos>=6&&$pos<13&&$p['eta_na']){$eta=$p['eta_na'];$label='Estimated arrival in Namibia';}
+  elseif($pos>=6&&$pos<array_search('ready',array_keys(mt_stages()),true)&&$p['eta_na']){$eta=$p['eta_na'];$label='Estimated arrival in Namibia';}
   if($eta)echo '<div class="mt-customer-eta"><small>'.h(($name?$name.' · ':'').$label).'</small><strong>'.h(mt_display($eta)).'</strong><small>Estimated date · subject to change</small></div>';
+  if($pickup=mt_pickup_eta($p))echo '<div class="mt-customer-eta"><small>'.h(($name?$name.' · ':'').'Estimated collection in South Africa').'</small><strong>'.h(mt_display(substr($pickup,0,10)).' · '.substr($pickup,11,5)).' CAT</strong><small>Estimated time · subject to change</small></div>';
   if($p['delay'])echo '<p class="mt-alert mt-error"><strong>'.h($name?$name.' · Shipment delayed':'Shipment delayed').'</strong>'.($private?'<br>'.nl2br(h($p['delay'])):'').'</p>';
   if($p['stage']==='ready')echo '<p class="mt-alert"><strong>'.h($name?$name.' has arrived':'Your shipment has arrived').'</strong><br>Please contact MIV Shipping to arrange collection.</p>';
  }

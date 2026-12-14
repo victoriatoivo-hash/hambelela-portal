@@ -8,24 +8,40 @@ const contact=o=>(o.original&&db.contacts[o.original.id])||{
 const collectionFor=p=>(p.dates?p:batch(p.batch))?.saCollection
 const eventTime=([day,time]=[])=>day?day+(time?'T'+time:''):''
 const legacyStage=r=>Object.keys(db.milestones).indexOf(r.stage)
+const saStops=['warehouse_sa','still_warehouse_sa','awaiting_collection_sa']
+const pickupInput=value=>field('Estimated collection in South Africa','pickup_eta',value||'','datetime-local')+'<small>Customers see this estimate until collection is recorded. Use South Africa time (UTC+2).</small>'
+const pickupText=eta=>eta?'<small>Estimated collection · '+dt(eta)+' CAT</small>':''
+const pickupCard=(eta,action)=>eta?`<div class="note honey between wrap"><div><b>Estimated collection · South Africa</b><small>${dt(eta)} CAT</small></div>${btn(action,'Edit estimate','CalendarClock','link')}</div>`:''
+function removeUpdate(o,r,s,commit){
+ const target=r.stage===s?Object.keys(db.milestones).filter(k=>k!==s&&r.times[k]).pop()||'paid':r.stage
+ const stage=e(db.milestones[s])
+ form('Remove shipment update',`<div class="note orange">${e(r.label)} · ${inv(o)}<h3>${stage}</h3><small>${dt(eventTime(r.times[s]))}</small></div>
+ <p>${target===r.stage?'Current status stays':'Status will return to'} <b>${e(db.milestones[target])}</b>.</p>
+ <small>This removes the update from customer tracking. The original entry and reason stay in the private history. Products, receipts and other parcels are kept.</small>
+ ${field('Reason for removing this update','reason','','text','required maxlength="300"')}
+ <label class="row"><input type="checkbox" name="verified" value="yes" required>Remove this update from the timeline</label>`,'Remove update',v=>commit({action:'retract_stage',parcel_id:r.id,version:r.version,milestone_key:s,target,...v}))
+}
+function removeButton(key,label){
+ return btn(key,'','Trash2','removeUpdate','aria-label="Remove update · '+e(label)+'" title="Remove update"')
+}
 function parcelLocations(o){
  if(!o.invoice)return []
  if(o.existing&&o.routes.length)return o.routes.map(r=>{
   const s=r.stage
-  const zone=s==='completed'?'done':['arrived_sa','collected_sa'].includes(s)?'sa':['shipped','transit_sa','transit_na'].includes(s)?'transit':legacyStage(r)>=9?'na':r.contents.length||s==='scheduled'&&o.receivedCount||o.receivedCount&&s==='ordered'?'china':'waiting'
-  return {zone,o,r,label:r.label,at:eventTime(r.times[s]),status:routeStatus(r),ready:s==='ready'}
+  const zone=s==='completed'?'done':['arrived_sa',...saStops,'collected_sa'].includes(s)?'sa':['shipped','transit_sa','transit_na'].includes(s)?'transit':legacyStage(r)>=Object.keys(db.milestones).indexOf('border')?'na':r.contents.length||s==='scheduled'&&o.receivedCount||o.receivedCount&&s==='ordered'?'china':'waiting'
+  return {zone,o,r,estimate:r.pickupEta,label:r.label,at:eventTime(r.times[s]),status:routeStatus(r),ready:s==='ready'}
  })
  const rows=o.parcels.map(p=>{
   const s=stage(p),zone=s===7?'done':s>=4?'na':s===2?'sa':s>=1?'transit':'china'
-  const pickup=s===2&&collectionFor(p)
-  return {o,p,zone,label:p.tracking||p.id,at:p.handover?.at||pickup||dates(p)[s]||p.at,status:p.handover?.type||(pickup?'Collected in South Africa':s===2?'Arrived in South Africa':s>=0?states[s]:'Received in China'),ready:s===6}
+  const sa=s===2&&batchSaStatus(saFor(p))
+  return {o,p,zone,label:p.tracking||p.id,estimate:sa?.estimate,at:p.handover?.at||sa?.at||dates(p)[s]||p.at,status:p.handover?.type||sa?.status||(s===2?'Arrived in South Africa':s>=0?states[s]:'Received in China'),ready:s===6}
  })
  if(!rows.length||remaining(o)>0)rows.push({o,zone:'waiting',label:'Order',status:!funded(o)?'Awaiting payment':!o.confirmed?'Confirm payment':!o.ordered?'Awaiting purchase':'Awaiting arrival in China'})
  return rows
 }
 const shipmentRows=()=>db.orders.flatMap(parcelLocations)
 const customerSearch=o=>match(o)||[contact(o).name,contact(o).phone,contact(o).address,...o.routes.map(r=>r.label),...o.parcels.map(p=>p.batch)].join(' ').toLowerCase().includes(term.toLowerCase())
-const shipmentViews=[['all','All shipments'],['tracked','Tracked'],['active','Open orders'],['pending','Not yet shipped'],['batches','Shipment batches'],['waiting','Awaiting confirmation'],['china','China'],['transit','In transit'],['sa','South Africa'],['na','Namibia'],['ready','Ready for collection'],['done','Completed']]
+const shipmentViews=[['all','All shipments'],['tracked','Tracked'],['active','Open orders'],['pending','Not yet shipped'],['batches','Shipment batches'],['waiting','Awaiting confirmation'],['china','China'],['transit','In transit'],['sa','South Africa'],['pickup','Awaiting SA collection'],['na','Namibia'],['ready','Ready for collection'],['done','Completed']]
 const trackedRow=x=>!!(x.r||x.p||x.o.ordered)
 const orderCount=rows=>new Set(rows.map(x=>x.o.original.id)).size
 function shipmentList(){
@@ -35,6 +51,7 @@ function shipmentList(){
  const rows=shipmentRows().filter(x=>{
   if(query&&!customerSearch(x.o)&&!x.status.toLowerCase().includes(query))return false
   if(group==='all')return true
+  if(group==='pickup')return !!x.estimate
   if(group==='tracked')return trackedRow(x)
   if(group==='pending'){
    if(x.r)return canPack(x.r)||partial(x.o)&&x.r===x.o.routes[0]&&!x.o.routes.some(canPack)
@@ -53,7 +70,7 @@ function shipmentList(){
   <div class="between wrap"><span class="eyebrow">${I('MapPin')} ${zones[zone]}</span>${pill(r?.delay?'Delayed':x.status,r?.delay?'rose':['na','done'].includes(zone)?'mint':zone==='waiting'?'soft':'honey')}</div>
   ${btn('go:'+shipmentLink(o),avatar(c.name,o.id)+'<div class="grow"><h2>'+e(c.name)+'</h2><small>'+inv(o)+' · '+ref(o)+'</small>'+preview+'</div>'+I('ChevronRight'),'','row block rowBtn')}
   ${partial(o)?'<small>'+o.receiving.dispatch.pending+' not yet shipped · '+pendingLines(o).map(l=>e(l.name)).join(', ')+'</small>':''}
-  <div class="shipBand tile${n}">${wave}${ico(p?.batch?'Plane':'Package')}<div class="grow"><b>${e(x.label)}${p?.batch?' · '+e(p.batch):''}</b><small>${r&&expectedShip(r)?expectedShip(r):x.at?dt(x.at):e(x.status)}</small></div></div>
+  <div class="shipBand tile${n}">${wave}${ico(p?.batch?'Plane':'Package')}<div class="grow"><b>${e(x.label)}${p?.batch?' · '+e(p.batch):''}</b><small>${r&&expectedShip(r)?expectedShip(r):x.at?dt(x.at):e(x.status)}</small>${pickupText(x.estimate)}</div></div>
   <div class="between wrap">${link('go:order/'+o.id,'Open order')}${btn('go:'+shipmentLink(o),zone==='done'?'View history':'Manage shipment','','btn dark')}</div></section>`
  }).join('')
  // A batch without assigned parcels has no customer card yet.
@@ -76,7 +93,7 @@ function shipments(){
 }
 function shipmentSummary(o){
  const list=parcelLocations(o)
- return dispatchPanel(o)+`<div class="stack tight">${list.map(x=>`<div class="line">${ico('MapPin',x.zone==='na'?'mint':'honey')}<div class="grow"><b>${e(x.label)} · ${zones[x.zone]}</b><small>${e(x.status)} ${dt(x.at)}</small>${x.r?parcelDetails(o,x.r):''}</div></div>`).join('')}
+ return dispatchPanel(o)+`<div class="stack tight">${list.map(x=>`<div class="line">${ico('MapPin',x.zone==='na'?'mint':'honey')}<div class="grow"><b>${e(x.label)} · ${zones[x.zone]}</b><small>${e(x.status)} ${dt(x.at)}</small>${pickupText(x.estimate)}${x.r?parcelDetails(o,x.r):''}</div></div>`).join('')}
  ${btn('go:'+shipmentLink(o),'Manage shipment','Plane','btn yellow')}</div>`
 }
 function editContact(o){
@@ -125,32 +142,92 @@ function trackedParcel(o,r){
  const planned=canPack(r)&&r.ship_on&&o.routes.some(x=>x.stage!=='paid')
  const rows=seq.slice(2).filter((s,k)=>r.times[s]||!planned&&k+2===pos+1)
  return `<section class="card pad stack"><div class="between wrap"><h2>${e(r.label)}</h2>${pill(routeStatus(r),canPack(r)?'honey':'mint')}</div>
- <div class="airstrip tile2">${wave}${stageRoute(pos>=9?4:pos>=8?3:pos>=6?2:pos>=4?1:0)}</div>
+ <div class="airstrip tile2">${wave}${stageRoute(pos>=seq.indexOf('border')?4:pos>=seq.indexOf('transit_na')?3:pos>=seq.indexOf('arrived_sa')?2:pos>=4?1:0)}</div>
  ${parcelDetails(o,r)}
+ ${r.contents.length&&r.times.shipped&&!o.receiving?.review?btn('contents:'+id,'Correct items','Pencil','link'):''}
+ ${pickupCard(r.pickupEta,'pickupEta:'+id)}
  ${canPack(r)&&o.receiving?.dispatch?.pending&&o.routes.some(x=>x.stage!=='paid')?`<div class="note honey between wrap"><b>${expectedShip(r)||'No expected shipping date'}</b>${btn('plan:'+id,r.ship_on?'Edit plan':'Plan shipment','CalendarDays','link')}</div>`:''}
  ${r.delay?'<div class="note orange">'+e(r.delay)+'</div>':''}
  <div class="between wrap"><div><small>South Africa ETA</small>${date(r.eta_sa)}</div><div><small>Namibia ETA</small>${date(r.eta_na)}</div>${btn('eta:'+id,'Edit dates','Pencil','link')}</div>
  <div class="actions">${planned?btn('milestone:'+id+':shipped','Mark shipped','PackageCheck','btn yellow'):pos<seq.length-1?btn('milestone:'+id,'Update shipment','Plus','btn yellow'):''}
  ${!planned&&canPack(r)&&o.routes.filter(canPack).length>1&&o.receiving?.dispatch?.pending&&o.routes.some(x=>x.stage!=='paid')?btn('milestone:'+id+':shipped','Mark shipped','PackageCheck'):''}
+ ${['arrived_sa','warehouse_sa','still_warehouse_sa'].includes(r.stage)?btn('milestone:'+id+':collected_sa','Collected in South Africa','PackageCheck'):''}
  ${['shipped','transit_sa'].includes(r.stage)?btn('milestone:'+id+':arrived_sa','Arrived in South Africa','MapPin'):''}</div>
  <div class="timeline" ${rows.length?'':'hidden'}>${rows.map(s=>{
   const at=eventTime(r.times[s])
-  return `<div class="event ${at?'done':'now'}"><span class="pin">${I(at?'Check':'Clock')}</span><div class="between"><div class="grow"><b>${e(db.milestones[s])}</b><small>${at?dt(at):'Next step'}</small></div>${btn((at?'correct:':'milestone:')+id+':'+s,at?'Edit':'Record',at?'Pencil':'Plus','link')}</div></div>`
+  return `<div class="event ${at?'done':'now'}"><span class="pin">${I(at?'Check':'Clock')}</span><div class="between"><div class="grow"><b>${e(db.milestones[s])}</b><small>${at?dt(at):'Next step'}</small></div><div class="updateActions">${btn((at?'correct:':'milestone:')+id+':'+s,at?'Edit':'Record',at?'Pencil':'Plus','link')}${at&&(r.stage===s||!['ordered','shipped'].includes(s))?removeButton('retract:'+id+':'+s,db.milestones[s]):''}</div></div></div>`
  }).join('')}</div>
  <div class="actions">${btn('tools:'+id,'Contents & history','Package')}${pos<seq.length-1?btn('delay:'+id,r.delay?'Resume':'Report delay'):''}${btn('photos:'+id,'Add photos')}</div></section>`
 }
+function batchSaStatus(x){
+ if(!x||!x.dates?.[2]||x.dates[3])return null
+ if(x.saCollection)return {status:'Collected in South Africa',at:x.saCollection}
+ const key=saStops.filter(s=>x.saEvents?.[s]).pop()
+ if(!key)return null
+ const event=x.saEvents[key]
+ return {status:db.milestones[key],at:event.at,estimate:event.estimate}
+}
+const saFor=p=>p.dates?p:batch(p.batch)
+function separateParcel(p){
+ if(p.dates)return
+ const shared=saFor(p)
+ if(shared?.saCollection)p.saCollection=shared.saCollection
+ if(shared?.saEvents)p.saEvents=copy(shared.saEvents)
+ p.dates=[...dates(p)]
+}
+function clearSeparateDates(p){
+ delete p.dates;delete p.saCollection;delete p.saEvents
+}
 function shipmentTimeline(x,edit){
- const d=x.dates,rows=stages.map((t,i)=>[t,d[i],i===1?dt(x.departure):i===2?dt(x.sa):i===4?dt(x.na):''])
- const at=x.saCollection
- if(d[2])rows.splice(3,0,['Collected in South Africa',at,'Record actual collection'])
- return timeline(rows,edit,d[2]?3:-1)
+ const d=x.dates,rows=stages.map((t,i)=>[t,d[i],i===1?dt(x.departure):i===2?dt(x.sa):i===4?dt(x.na):'',i])
+ const last=d.findLastIndex(Boolean)
+ if(!d[2])return timeline(rows,edit)
+ const collected=x.saCollection,open=!collected&&!d[3]
+ const current=batchSaStatus(x),id=edit.split(':')[1],kind=edit.startsWith('event:')?'batch':'parcel'
+ const history=saStops.filter(key=>x.saEvents?.[key]).map(key=>[db.milestones[key],x.saEvents[key].at,'',key])
+ rows.splice(3,0,...history,['Collected in South Africa',collected,'Record actual collection','sa'])
+ const extras=open?saStops.slice(history.length?saStops.indexOf(history.at(-1)[3])+1:0):[]
+ const plan=extras.length?'<div class="actions">'+extras.map(key=>btn(edit+':'+key,e(db.milestones[key].split(' · ')[0]),'Plus')).join('')+'</div>':''
+ return (current?.estimate?pickupCard(current.estimate,edit+':awaiting_collection_sa'):'')+plan+timeline(rows,edit,3+history.length,kind+':'+id,last)
+}
+function batchSaEvent(x,individual,key,remove=false){
+ const current=individual?saFor(x):x,d=current.dates,scope=individual?'Only this parcel will change.':x.id+' · All parcels following this batch will update.'
+ const list=individual?[{p:x,o:orderFor(x)}]:members(x).filter(a=>!a.p.dates)
+ const item=current.saEvents?.[key],index=saStops.indexOf(key)
+ const title=key==='sa'?'Collected in South Africa':index>=0?db.milestones[key]:stages[Number(key)]
+ const at=item?.at||(key==='sa'?current.saCollection:d[Number(key)])
+ if(remove){
+  form('Remove shipment update',`<div class="note orange">${e(scope)}<h3>${e(title)}</h3><small>${dt(at)}</small></div>
+  ${field('Reason for removing this update','reason','','text','required maxlength="300"')}
+  <label class="row"><input type="checkbox" required>Remove this update from customer tracking</label>`,'Remove update',v=>{
+   if(!at||!v.reason.trim())return fail('Enter a reason for this correction.')
+   if(individual)separateParcel(x)
+   if(index>=0)delete x.saEvents[key]
+   else if(key==='sa')delete x.saCollection
+   else x.dates[Number(key)]=''
+   for(const {o,p} of list)log(o,p.id+' · Removed '+title+' · '+at+' · '+v.reason.trim())
+   save('Update removed')
+  })
+  return
+ }
+ const prev=saStops.slice(0,index).map(k=>current.saEvents?.[k]?.at).filter(Boolean).pop()||d[2]
+ const next=saStops.slice(index+1).map(k=>current.saEvents?.[k]?.at).find(Boolean)||current.saCollection||d[3]||stamp()
+ const estimate=key==='awaiting_collection_sa'
+ form(title,`<p>${e(scope)}</p>${actualField(at,prev,next)}${estimate?pickupInput(item?.estimate):''}`,'Save update',v=>{
+  if(estimate&&v.pickup_eta<v.at)return fail('Estimated collection cannot precede the warehouse update.')
+  if(individual)separateParcel(x)
+  x.saEvents??={}
+  x.saEvents[key]={at:v.at,...(estimate?{estimate:v.pickup_eta}:{})}
+  if(at)for(const {o,p} of list)log(o,p.id+' · '+title+' corrected from '+at)
+  save('Warehouse update saved')
+ })
 }
 function collectionEvent(x,individual){
  const d=individual?dates(x):x.dates
  const previous=individual?collectionFor(x):x.saCollection
  form('Collected in South Africa',`<p>${individual?'Only this parcel will change.':e(x.id)+' · All parcels following this batch will update.'}</p>${actualField(previous,d[2],d[3]||stamp())}`,'Save collection',v=>{
   if(previous)for(const {o,p} of individual?[{o:orderFor(x),p:x}]:members(x).filter(a=>!a.p.dates))log(o,p.id+' · South Africa collection corrected from '+dt(previous))
-  if(individual)x.dates=[...d]
+  if(individual)separateParcel(x)
   x.saCollection=v.at;save('South Africa collection saved')
  })
 }
@@ -203,6 +280,8 @@ function shippingAction(op,o,k,s){
  }
  case 'copyTrack':show('Customer tracking',`<div class="pad stack"><textarea rows="4" readonly>Track your parcel at ${location.origin}/tracking with invoice number ${inv(o)}.</textarea>${btn('copy','Copy tracking details','Copy','btn yellow')}</div>`);break
  case 'contents':case 'plan':parcelItemForm(o,r,op==='contents',commit);break
+ case 'retract':removeUpdate(o,r,s,commit);break
+ case 'pickupEta':form('Edit estimated collection',pickupInput(r.pickupEta),'Save estimate',v=>commit({action:'pickup_eta',parcel_id:r.id,version:r.version,...v}));break
  case 'contact':editContact(o);break
  case 'tools':receivingTools(o,k);break
  case 'verify':{
@@ -234,15 +313,22 @@ function shippingAction(op,o,k,s){
   ${edit?'<h3>'+e(db.milestones[s])+'</h3><small>Previously recorded · '+dt(at)+'</small>':sel('Shipment stage','stage',s||steps[0][0],steps)}
   ${actualField(old,o.paidOn?o.paidOn.slice(0,10)+'T00:00':'')}
   ${edit?field('Reason for correction','reason'):'<div id="planned">'+field('Expected shipping date','ship_on',r?.ship_on,'date','')+'</div>'+
+   (!picker?'<fieldset id="collectionEstimate" hidden disabled>'+pickupInput()+'</fieldset>':'')+
    (picker?'<fieldset id="dispatch">'+dispatchPicker(o,r)+'</fieldset>':'')+note+'<small>Add a note if you skipped a step or want to explain a delay.</small>'}`,'Save update',v=>{
     const day=v.at.slice(0,10),clock=v.at.slice(11)
     if(edit)commit({action:'correct_time',parcel_id:r.id,version:r.version,milestone_key:s,day,clock,reason:v.reason})
     else if(picker&&v.stage==='shipped')sendItems({action:'dispatch',day,clock,note:v.note})
-    else update({stage:v.stage,day,clock,note:v.note||((v.stage==='arrived_sa'&&r.stage==='shipped')?'Arrival confirmed without a separate transit update.':''),...(v.stage==='scheduled'?{ship_on:v.ship_on}:{})})
+    else update({stage:v.stage,day,clock,note:v.note||((v.stage==='arrived_sa'&&r.stage==='shipped')?'Arrival confirmed without a separate transit update.':''),...(v.stage==='scheduled'?{ship_on:v.ship_on}:v.stage==='awaiting_collection_sa'?{pickup_eta:v.pickup_eta}:{})})
   })
   if(picker)sendItems=wireDispatch(f,o,r,commit)
   else if(!edit){
-   const toggle=()=>{$('#planned').hidden=f.elements.stage.value!=='scheduled';f.elements.ship_on.required=!$('#planned').hidden}
+   const toggle=()=>{
+    const stage=f.elements.stage.value,eta=f.querySelector('#collectionEstimate')
+    $('#planned').hidden=stage!=='scheduled'
+    f.elements.ship_on.required=stage==='scheduled'
+    f.elements.ship_on.disabled=stage!=='scheduled'
+    eta.hidden=eta.disabled=stage!=='awaiting_collection_sa'
+   }
    f.elements.stage.onchange=toggle;toggle()
   }
   break
