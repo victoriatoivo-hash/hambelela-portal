@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      MIV_TRACKING_OWNER_APPROVED_COMMIT: '7a711d62af58712b23a047c24ab3e4fdd76b455f'
+      MIV_TRACKING_OWNER_APPROVED_COMMIT: 'd2ebd744172bad31ff9bf3008a2dfa59cdc3beb0'
     steps:
       - uses: actions/checkout@v4
         with:
