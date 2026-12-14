@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      MIV_TRACKING_OWNER_APPROVED_COMMIT: '6112af92610a64343554f10de464013c7031ad67'
+      MIV_TRACKING_OWNER_APPROVED_COMMIT: 'bbbc20c05169982daf9a3927863a955bd5960f4d'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,6 +42,9 @@ jobs:
       - name: Check invoice and tracking services, build Studio and verify the mobile workflow
         run: |
           python3 tests/miv-tracking-test.py
+          npm install --prefix "$RUNNER_TEMP/miv-pdf" --ignore-scripts --no-audit --no-fund jspdf@4.2.1
+          cp "$RUNNER_TEMP/miv-pdf/node_modules/jspdf/dist/jspdf.umd.min.js" standalone/miv/assets/js/studio-pdf-4.2.1.js
+          echo 'e6551fcdc32f09d6853b2c5126d18d01d9447e0da618a41a11ebeee0f6c20d54  standalone/miv/assets/js/studio-pdf-4.2.1.js' | sha256sum -c -
           node standalone/miv-studio/build.cjs
           for f in standalone/miv/{index,studio,studio-state,track,shipments,planner,planner-state}.php; do php -l "$f"; done
           node --check standalone/miv/assets/js/studio.js
@@ -68,7 +71,7 @@ jobs:
           grep -F 'Parcel tracking' /tmp/miv-track.html
           grep -F 'Invoice number' /tmp/miv-track.html
           ! grep -F 'name="code"' /tmp/miv-track.html
-          for asset in css/studio.css css/studio-shell.css js/studio.js; do
+          for asset in css/studio.css css/studio-shell.css js/studio.js js/studio-pdf-4.2.1.js; do
             curl --fail --silent --show-error --max-time 30 "https://chin.hambelelaorganic.com/assets/$asset?release=$GITHUB_SHA" -o /tmp/chin-asset
             cmp "standalone/miv/assets/$asset" /tmp/chin-asset
           done
