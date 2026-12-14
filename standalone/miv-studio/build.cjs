@@ -90,10 +90,12 @@ update('track.php',[
 update('planner-state.php',[
  ["$parcels=[];$events=[];","$parcels=[];$events=[];$routes=[];"],
  ["foreach(mt_stage_times($p) as $stage",`$times=mt_stage_times($p);
-            $routes[]=['id'=>(int)$p['id'],'label'=>$p['label'],'stage'=>$p['stage'],'version'=>(int)$p['version'],'times'=>(object)$times,'eta_sa'=>$p['eta_sa'],'eta_na'=>$p['eta_na'],'ship_on'=>$p['ship_on'],'delay'=>$p['delay']];
+            $hasActivity=(bool)$times||!in_array($p['stage'],['paid','awaiting'],true)||
+                mt_row('SELECT 1 FROM miv_tracking_events WHERE parcel_id=? LIMIT 1',[$p['id']])!==null;
+            $routes[]=['hasActivity'=>$hasActivity,'id'=>(int)$p['id'],'label'=>$p['label'],'stage'=>$p['stage'],'version'=>(int)$p['version'],'times'=>(object)$times,'eta_sa'=>$p['eta_sa'],'eta_na'=>$p['eta_na'],'ship_on'=>$p['ship_on'],'delay'=>$p['delay']];
             foreach($times as $stage`],
  ["'ok'=>true,'invoices'=>","'ok'=>true,'stages'=>mt_stages(),'invoices'=>"],
- ["'enabled'=>(bool)$t", "'enabled'=>(bool)$t,'paidOn'=>$t['paid_on']??null,'inProgress'=>$t&&mt_order_started($i['id']),'routes'=>$routes,'version'=>$t['version']??0,'received'=>$events?mt_receiving_summary($i)['received']:0"]
+ ["'enabled'=>(bool)$t", "'enabled'=>(bool)$t,'paidOn'=>$t['paid_on']??null,'inProgress'=>$t&&mt_order_started($i['id']),'routes'=>$routes,'version'=>$t['version']??0,'received'=>$t?mt_receiving_summary($i)['received']:0"]
 ])
 update('planner.php',[
  ["require_role('owner_admin');","require_role('owner_admin');\nif(!isset($_GET['classic'])){require __DIR__.'/studio.php';exit;}"]

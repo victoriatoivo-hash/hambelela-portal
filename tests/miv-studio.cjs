@@ -106,6 +106,10 @@ require __DIR__.'/public'.$path;`);
     await a('receive:'+id);await fill({q0:0,q1:2,tracking:'TRACK800',weight:1.2,loc:'F24'});await submit()
     assert.equal(await ev('remaining(db.orders[0])'),3)
     await a('receive:'+id);await fill({tracking:'TRACK801',weight:1.5,loc:'F25'});await submit()
+    await go('shipments/batches')
+    assert((await p.locator('#results').innerText()).includes('No shipment batches yet'))
+    await p.locator('#results [data-a="go:shipments/all"]').click();await wait()
+    assert.equal(await p.locator('#results .shipCard').count(),2)
     await go('shipments');await a('batchForm');await submit()
     const bid=await ev('key')
     await a('allocate:'+bid)
@@ -203,6 +207,46 @@ require __DIR__.'/public'.$path;`);
     const customerText=await p.locator('body').innerText()
     assert(customerText.includes('13:05 CAT')&&customerText.includes('Collected in South Africa')&&!customerText.includes('Counter 2'))
     console.log('Verified shipment locations, previous parcels, delivery contacts and backdated SA tracking')
+    // A third invoice only has a private upload, with no dated milestone yet.
+    await go('orders')
+    await a('new')
+    await fill({customer:'Upload Example',phone:'12345',name0:'Shoes',weight0:1,price0:60})
+    await submit()
+    const uploadId=await ev('key')
+    await a('issue:'+uploadId);await submit()
+    await a('pay:'+uploadId);await submit()
+    const uploadInvoice=await ev('order(key).original.id')
+    fs.writeFileSync(path.join(app,'seed-upload.php'),`<?php
+require __DIR__.'/bootstrap.php';require __DIR__.'/tracking-store.php';
+require_role('owner_admin');
+$invoice=${uploadInvoice};
+$parcel=mt_parcels($invoice)[0];
+mt_save($invoice,1,['action'=>'update','parcel_id'=>$parcel['id'],'version'=>$parcel['version'],'kind'=>'photo','day'=>date('Y-m-d')],['fixture']);
+echo 'ok';`)
+    assert.equal(await (await p.request.post(url+'/seed-upload.php')).text(),'ok')
+    await p.goto(url+'/shipments.php')
+    await p.waitForURL('**/planner.php#shipments');await wait()
+    assert.equal(await ev('key'),'all')
+    for(const route of ['shipments/all','shipments/tracked']){
+      await go(route)
+      await p.reload();await wait()
+      assert.equal(await p.locator('#results .shipCard').count(),4) // two completed, one in SA, one upload
+      assert.equal(await p.locator('.link[data-a="go:shipments/tracked"]').innerText(),'3 tracked orders')
+      for(const i of [iid,archiveInvoice,uploadInvoice])assert(await p.locator('#results [data-a="go:shipment/'+i+'"]').count())
+    }
+    await a('go:shipment/'+uploadInvoice)
+    await a('tools:'+uploadId+':'+await ev('order("'+uploadId+'").routes[0].id'))
+    await p.waitForSelector('.receivingTools .mt-photo',{state:'attached'})
+    await a('close')
+    await go('shipments/active')
+    assert.equal(await p.locator('#results .shipCard').count(),2)
+    await go('shipments/all')
+    await p.locator('#search').fill('nothing matches')
+    await p.locator('#results [data-a="go:shipments/all"]').click()
+    assert.equal(await p.locator('#results .shipCard').count(),4)
+    await go('shipments/batches')
+    assert.equal(await p.locator('#results [data-a="go:batch/'+bid+'"]').count(),1)
+    console.log('Verified All shipments across three tracked orders, uploads, completed parcels and batches')
     await go('more')
     await a('bankSettings')
     assert.equal(await p.locator('[name=bank]').inputValue(),'Test Bank')

@@ -106,7 +106,11 @@ function readRoute(){
   window.history.replaceState(null,'','#orders/'+(page==='invoices'?'invoices':'quotes'))
   readRoute();if(create)editor();return
  }
- if(page==='shipments'&&key==='all')key='active'
+ if(page==='shipments'){
+  if(key==='arrived')key='na'
+  if(key==='prep')key='active'
+  if(!shipmentViews.some(([group])=>group===key))key='all'
+ }
  if(page==='invoice'){
   const match=db.orders.find(o=>o.original?.id===Number(key))
   nav(match?'order/'+match.id:'orders');return
@@ -144,7 +148,7 @@ function home(){
  ${metric('shipments/ready','PackageCheck','Ready for collection',readyRows.length,arrivals.filter(x=>db.configured&&age(x.p,true)>db.naFree).length+' overdue',3)}
  </div>
  <div class="split homePanels">${panel(counts('Today’s tasks',todo.length),taskRows(todo.slice(0,5)),link('go:tasks','View all'))}
- <div class="card follow"><div class="head between"><h2>Parcel locations</h2>${link('go:shipments','Open orders')}</div>${locationChart(locations)}
+ <div class="card follow"><div class="head between"><h2>Parcel locations</h2>${link('go:shipments/active','Open orders')}</div>${locationChart(locations)}
  <div class="list queue"><h3>Action needed</h3>${[
  ['orders/open','FileText','Open quotes',open.filter(o=>!o.invoice).length,'honey'],
  ['orders/payment','Wallet','Unpaid invoices',open.filter(o=>o.invoice&&balance(o)>0).length,'orange'],
@@ -160,7 +164,7 @@ function render(){
  const names={shipment:'Customer shipment',home:'Good '+(+stamp().slice(11,13)<12?'morning':+stamp().slice(11,13)<18?'afternoon':'evening')+', '+db.name.split(' ')[0],order:o?ref(o):'',batch:b?.id,tasks:'Today’s tasks',customers:'Customers',budget:'Budget',finance:'Income and expenses',reports:'Profitability',calculator:'Shipping calculator'}
  const title=names[page]||primary?.[2]||'MIV Shipping'
  const desc={home:date(stamp(),true),orders:'Quotes, invoices and payments',warehouse:'Receipts, storage and collection',shipments:'From Guangzhou to Windhoek',more:'Business tools and settings',order:o?doc(o).name:'',batch:'Guangzhou via Johannesburg to Windhoek',tasks:date(stamp(),true),calculator:'Estimate shipping before creating a quote'}
- const action=['home','orders'].includes(page)?btn('new','New quote','Plus','btn yellow'):page==='shipments'?btn('batchForm','New shipment','Plus','btn yellow'):page==='warehouse'?btn('receive','Receive items','Plus','btn yellow'):''
+ const action=['home','orders'].includes(page)?btn('new','New quote','Plus','btn yellow'):page==='shipments'?btn('batchForm','New batch','Plus','btn yellow'):page==='warehouse'?btn('receive','Receive items','Plus','btn yellow'):''
  const heading=`<div class="grow"><h1>${e(title)}</h1>${desc[page]?'<small>'+e(desc[page])+'</small>':''}</div>${action}`
  document.title=title+' · MIV Shipping'
  const views={home,orders,shipment:shipmentDetail,order:()=>o?orderView(o):empty('Order unavailable'),tasks:()=>panel('Open orders',taskRows(tasks())),warehouse,shipments,batch:()=>b?batchView(b):empty('Shipment unavailable'),more,customers,calculator,finance,budget:finance,reports:finance}
@@ -401,7 +405,7 @@ function receipt(o,p){
 }
 function assign(o,p){
  const pending=o.parcels.filter(x=>!x.batch),available=db.batches.filter(b=>currentStage(b)===0)
- if(!available.length){show('Assign shipment',`<div class="pad stack">Create a shipment before allocating parcels.${btn('batchForm','New shipment','Plus','btn yellow')}</div>`);return}
+ if(!available.length){show('Assign shipment',`<div class="pad stack">Create a shipment before allocating parcels.${btn('batchForm','New batch','Plus','btn yellow')}</div>`);return}
  form('Assign shipment',`<p>${e(doc(o).name)} · ${ref(o)}</p>
  ${sel('Shipment','batch',p?.batch,available.map(b=>[b.id,b.id+' · '+date(b.departure)]).concat(p?.batch?[['none','Remove from shipment']]:[]))}
  ${(p?[p]:pending).map(x=>`<label class="row"><input type="checkbox" name="${x.id}" checked>${x.id} · ${e(x.tracking)} · ${kg(x.weight)}</label>`).join('')}
@@ -434,11 +438,11 @@ function notice(o,p){
  form('Collection notice',`<div class="note honey">Copy the message to send it, then record when you contacted the customer.</div><label>Message<textarea rows="4" name="message">${e(p.message||message)}</textarea></label>${btn('copy','Copy message','Copy') }${dateField('Contacted customer','at',p.notice||stamp(),dates(p)[6])}`,'Record notification',v=>{p.notice=v.at;p.message=v.message;save('Contact recorded. No message was sent.')})
 }
 
-function batchCards(){
- return db.batches.map(b=>{
+function batchCards(batches){
+ return batches.map(b=>{
  const i=currentStage(b)
  return btn('go:batch/'+b.id,`<div class="between wrap"><h2>${b.id}</h2>${pill(states[i],i===6?'mint':i?'blue':'honey')}</div><div class="airstrip tile${i===0?0:i>=6?3:2}">${wave}${stageRoute(i)}</div><small>${batchSummary(b)}</small><div class="between sp small"><span>${i?'Latest · '+dt(b.dates[i]):'Departs · '+dt(b.departure)}</span>${I('ChevronRight')}</div>`,'','card pad tap')
- }).join('')||empty('No shipments in this view','Plane')
+ }).join('')
 }
 function timeline(rows,edit='',collection=-1){
  const index=rows.findLastIndex(r=>r[1])

@@ -29,3 +29,4 @@
  .shipmentDetail>.stack:first-child{display:contents}
  .shipmentDetail>.stack:first-child>.card:last-child{order:2}
 }
+.shipmentEmpty{grid-column:1/-1;justify-items:center}.shipmentEmpty .empty{max-width:360px;text-align:center}

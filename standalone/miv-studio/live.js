@@ -52,7 +52,7 @@ async function loadAccount(){
   if(saved){
    Object.assign(o,saved)
    o.payments.push(...(saved.storagePaid||[]))
-  }else if(t.inProgress||t.events?.length||t.delivered||o.routes.length>1||o.routes.some(r=>r.ship_on||r.eta_sa||r.eta_na||r.delay)){
+  }else if(t.inProgress||t.events?.length||t.delivered||o.receivedCount||o.routes.length>1||o.routes.some(r=>r.hasActivity||r.ship_on||r.eta_sa||r.eta_na||r.delay)){
    o.existing=true
    o.log=(t.events||[]).map(x=>({at:x.when,text:x.parcel+' · '+x.name}))
   }

@@ -7,7 +7,7 @@ const eventTime=([day,time]=[])=>day?day+(time?'T'+time:''):''
 const legacyStage=r=>Object.keys(db.milestones).indexOf(r.stage)
 function parcelLocations(o){
  if(!o.invoice)return []
- if(o.existing)return o.routes.map(r=>{
+ if(o.existing&&o.routes.length)return o.routes.map(r=>{
   const s=r.stage
   const zone=s==='completed'?'done':['arrived_sa','collected_sa'].includes(s)?'sa':['shipped','transit_sa','transit_na'].includes(s)?'transit':legacyStage(r)>=9?'na':s==='scheduled'||o.receivedCount&&s==='ordered'?'china':'waiting'
   return {zone,o,r,label:r.label,at:eventTime(r.times[s]),status:db.milestones[s],ready:s==='ready'}
@@ -22,24 +22,48 @@ function parcelLocations(o){
 }
 const shipmentRows=()=>db.orders.flatMap(parcelLocations)
 const customerSearch=o=>match(o)||[contact(o).name,contact(o).phone,contact(o).address,...o.routes.map(r=>r.label),...o.parcels.map(p=>p.batch)].join(' ').toLowerCase().includes(term.toLowerCase())
+const shipmentViews=[['all','All shipments'],['tracked','Tracked'],['active','Open orders'],['batches','Shipment batches'],['waiting','Awaiting confirmation'],['china','China'],['transit','In transit'],['sa','South Africa'],['na','Namibia'],['ready','Ready for collection'],['done','Completed']]
+const trackedRow=x=>!!(x.r||x.p||x.o.ordered)
+const orderCount=rows=>new Set(rows.map(x=>x.o.original.id)).size
 function shipmentList(){
- const group=key||'active'
- if(group==='batches')return batchCards()
- const rows=shipmentRows().filter(x=>customerSearch(x.o)&&(group==='active'?x.zone!=='done':group==='ready'?x.ready:x.zone===group))
- return rows.map(x=>{
+ const group=key||'all',query=term.trim().toLowerCase()
+ const batches=db.batches.filter(b=>!query||b.id.toLowerCase().includes(query)||members(b).some(({o})=>customerSearch(o)))
+ if(group==='batches')return batchCards(batches)||noShipmentResults(group)
+ const rows=shipmentRows().filter(x=>{
+  if(query&&!customerSearch(x.o)&&!x.status.toLowerCase().includes(query))return false
+  if(group==='all')return true
+  if(group==='tracked')return trackedRow(x)
+  if(group==='active')return x.zone!=='done'
+  return group==='ready'?x.ready:x.zone===group
+ })
+ // Keep each parcel visible, but count an invoice with multiple parcels only once.
+ const rank=x=>!trackedRow(x)?2:x.zone==='done'?1:0
+ rows.sort((a,b)=>rank(a)-rank(b)||(b.at||'').localeCompare(a.at||''))
+ const cards=rows.map(x=>{
   const {o,p,r,zone}=x,c=contact(o),n=zone==='china'?0:zone==='sa'?1:zone==='na'||zone==='done'?3:2
   return `<section class="card pad shipCard">
   <div class="between wrap"><span class="eyebrow">${I('MapPin')} ${zones[zone]}</span>${pill(r?.delay?'Delayed':x.status,r?.delay?'rose':['na','done'].includes(zone)?'mint':zone==='waiting'?'soft':'honey')}</div>
   ${btn('go:'+shipmentLink(o),avatar(c.name,o.id)+'<div class="grow"><h2>'+e(c.name)+'</h2><small>'+inv(o)+' · '+ref(o)+'</small></div>'+I('ChevronRight'),'','row block rowBtn')}
   <div class="shipBand tile${n}">${wave}${ico(p?.batch?'Plane':'Package')}<div class="grow"><b>${e(x.label)}${p?.batch?' · '+e(p.batch):''}</b><small>${x.at?dt(x.at):e(x.status)}</small></div></div>
   <div class="between wrap">${link('go:order/'+o.id,'Open order')}${btn('go:'+shipmentLink(o),zone==='done'?'View history':'Manage shipment','','btn dark')}</div></section>`
- }).join('')||empty('No shipments in this view','Package')
+ }).join('')
+ // A batch without assigned parcels has no customer card yet.
+ const unassigned=group==='all'?batchCards(batches.filter(b=>!members(b).length)):''
+ return (cards+unassigned)||noShipmentResults(group)
+}
+function noShipmentResults(group){
+ const message=term.trim()?'No matches for this search':group==='batches'?'No shipment batches yet. Individual shipments are listed under All shipments.':group==='all'?'No shipment records found for this account.':'No shipments match this filter.'
+ const action=group==='all'&&!term?btn('reload','Refresh shipments','RefreshCw'):btn('go:shipments/all','Show all shipments','Plane','btn yellow')
+ return '<section class="card pad stack shipmentEmpty">'+empty(message,'Package')+action+'</section>'
 }
 function shipments(){
- const views=[['active','Open orders'],['batches','Shipment batches'],['waiting','Awaiting confirmation'],['china','China'],['transit','In transit'],['sa','South Africa'],['na','Namibia'],['ready','Ready for collection'],['done','Completed']]
- return `<div class="between wrap">${tab(views,key||'active','shipments/')}${key==='batches'?'':search('Customer, invoice or parcel')}</div>
- <div class="between wrap">${key==='batches'?link('go:shipments','Customer shipments'):link('go:shipments/batches','Shipment batches · '+db.batches.length)}
- ${link('go:orders/quotes','Quotes')}</div><div id="results" class="grid">${shipmentList()}</div>`
+ const tracked=orderCount(shipmentRows().filter(trackedRow))
+ const views=shipmentViews.map(([id,label])=>[id,id==='tracked'?label+' · '+tracked:label])
+ return `<div class="between wrap">${tab(views,key,'shipments/')}${search('Customer, invoice or parcel')}</div>
+ <div class="between wrap">
+ ${link('go:shipments/tracked',tracked+(tracked===1?' tracked order':' tracked orders'))}
+ ${key==='batches'?link('go:shipments/all','All shipments'):link('go:shipments/batches','Batches · '+db.batches.length)}
+ ${btn('reload','Refresh','RefreshCw','link')}</div><div id="results" class="grid">${shipmentList()}</div>`
 }
 function shipmentSummary(o){
  const list=parcelLocations(o)
