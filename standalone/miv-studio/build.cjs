@@ -28,7 +28,7 @@ const pdf='const defaultTerms='+JSON.stringify(writer.match(/disclaimer:'([^']+)
  .replace('if(!deliveryOnly(q))doc.text(money(num(i.totalItemCny)*num(q.rateSnapshot.fxRate))','if(!deliveryOnly(q)&&q.rateSnapshot?.fxRate&&i.totalItemCny!=null)doc.text(money(num(i.totalItemCny)*num(q.rateSnapshot.fxRate))')
 
 const license=part(read('../../standalone/miv-studio/license.txt'),'/*','END')
-const js="'use strict';\n"+license+'\nconst icons='+icons+';\n'+design+'\n'+live+'\n'+pdf+'\n'+read('documents.js')+'\n'+read('shipping.js')+'\n'+app
+const js="'use strict';\n"+license+'\nconst icons='+icons+';\n'+design+'\n'+live+'\n'+pdf+'\n'+read('documents.js')+'\n'+read('order-details.js')+'\n'+read('shipping.js')+'\n'+app
 if(/localStorage|Sample document|Demo workspace|function seed\(/.test(js))throw Error('Fixture code in production')
 out('assets/js/studio.js',js)
 out('assets/css/studio.css',font+read('style.css')+read('design.css')+read('shipping.css'))
@@ -88,14 +88,18 @@ update('track.php',[
  ['<?php mt_customer_timeline($i,$t,$private); ?>',read('customer.php')+'<?php if(!studio_customer($i,$t))mt_customer_timeline($i,$t,$private); ?>']
 ])
 update('planner-state.php',[
+ ["function planner_paid",read('order-details.php').slice(5)+'\nfunction planner_paid'],
+ ["SELECT quote_reference,quote_json FROM","SELECT id,quote_reference,customer_name,phone,products_total,shipping_total,total_amount,total_weight,payment_plan,order_stage,accepted_at,quote_json FROM"],
+ ["SELECT request_id,paid_at,note,SUM(amount)","SELECT request_id,paid_at,note,GROUP_CONCAT(DISTINCT payment_method) method,SUM(amount)"],
+ ["$state[$i['id']]=[","$receiving=$t?studio_receiving($i):null;\n        $state[$i['id']]=["],
  ["$parcels=[];$events=[];","$parcels=[];$events=[];$routes=[];"],
  ["foreach(mt_stage_times($p) as $stage",`$times=mt_stage_times($p);
             $hasActivity=(bool)$times||!in_array($p['stage'],['paid','awaiting'],true)||
                 mt_row('SELECT 1 FROM miv_tracking_events WHERE parcel_id=? LIMIT 1',[$p['id']])!==null;
-            $routes[]=['hasActivity'=>$hasActivity,'id'=>(int)$p['id'],'label'=>$p['label'],'stage'=>$p['stage'],'version'=>(int)$p['version'],'times'=>(object)$times,'eta_sa'=>$p['eta_sa'],'eta_na'=>$p['eta_na'],'ship_on'=>$p['ship_on'],'delay'=>$p['delay']];
+            $routes[]=studio_parcel_details((int)$p['id'])+['hasActivity'=>$hasActivity,'id'=>(int)$p['id'],'label'=>$p['label'],'stage'=>$p['stage'],'version'=>(int)$p['version'],'times'=>(object)$times,'eta_sa'=>$p['eta_sa'],'eta_na'=>$p['eta_na'],'ship_on'=>$p['ship_on'],'delay'=>$p['delay']];
             foreach($times as $stage`],
- ["'ok'=>true,'invoices'=>","'ok'=>true,'stages'=>mt_stages(),'invoices'=>"],
- ["'enabled'=>(bool)$t", "'enabled'=>(bool)$t,'paidOn'=>$t['paid_on']??null,'inProgress'=>$t&&mt_order_started($i['id']),'routes'=>$routes,'version'=>$t['version']??0,'received'=>$t?mt_receiving_summary($i)['received']:0"]
+ ["'ok'=>true,'invoices'=>","'ok'=>true,'stages'=>mt_stages(),'orderDetails'=>studio_order_details($orders,$owner),'invoices'=>"],
+ ["'enabled'=>(bool)$t", "'enabled'=>(bool)$t,'paidOn'=>$t['paid_on']??null,'inProgress'=>$t&&mt_order_started($i['id']),'routes'=>$routes,'version'=>$t['version']??0,'receiving'=>$receiving,'received'=>$receiving['received']??0"]
 ])
 update('planner.php',[
  ["require_role('owner_admin');","require_role('owner_admin');\nif(!isset($_GET['classic'])){require __DIR__.'/studio.php';exit;}"]

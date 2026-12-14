@@ -54,8 +54,9 @@ const fees=p=>Math.max(0,age(p)-db.cnFree)*db.cnFee*100+Math.max(0,age(p,true)-d
 const storage=o=>sum(o.parcels,p=>p.finalFee??fees(p))
 const balance=o=>price(doc(o)).total+storage(o)-paid(o)
 const funded=o=>!!o.invoice&&paid(o)>=price(doc(o)).total
-const complete=o=>o.delivered||!remaining(o)&&o.parcels.every(p=>p.handover)&&balance(o)<=0
+const complete=o=>o.savedOnly?o.savedOrder.order_stage==='completed':o.delivered||totalQty(o)>0&&!remaining(o)&&o.parcels.every(p=>p.handover)&&balance(o)<=0
 function status(o){
+ if(o.savedOnly)return [savedStage(o),complete(o)?'mint':'blue']
  if(complete(o))return ['Completed','mint']
  if(o.existing)return [parcelLocations(o).find(x=>x.zone!=='done')?.status||'Completed','blue']
  if(!o.invoice)return ['Quote','honey']
@@ -78,7 +79,7 @@ function step(o){
  return ['track','View tracking']
 }
 const log=(o,text,at=stamp())=>o.log.unshift({text,at})
-const tasks=()=>db.orders.filter(o=>!complete(o)).map(o=>{
+const tasks=()=>db.orders.filter(o=>!o.savedOnly&&!complete(o)).map(o=>{
  const [act,label]=step(o), task={manage:['Plane','blue','Update shipment'],issue:['FileText','honey','Quote ready'],pay:['Wallet','orange','Payment due'],buy:['ShoppingBag','lilac','Paid order'],receive:['PackagePlus','blue','Awaiting items'],assign:['Boxes','mint','Ready to ship'],handover:['PackageCheck','mint','Ready for collection'],progress:['Plane','blue','In transit']}[act]
  const late=db.configured&&o.parcels.some(p=>stage(p)===6&&db.configured&&age(p,true)>db.naFree)
  const review=db.configured&&o.parcels.some(p=>place(p)==='China'&&age(p)>db.cnFree)
@@ -150,7 +151,7 @@ function home(){
  <div class="split homePanels">${panel(counts('Today’s tasks',todo.length),taskRows(todo.slice(0,5)),link('go:tasks','View all'))}
  <div class="card follow"><div class="head between"><h2>Parcel locations</h2>${link('go:shipments/active','Open orders')}</div>${locationChart(locations)}
  <div class="list queue"><h3>Action needed</h3>${[
- ['orders/open','FileText','Open quotes',open.filter(o=>!o.invoice).length,'honey'],
+ ['orders/open','FileText','Open quotes',open.filter(o=>!o.invoice&&o.raw).length,'honey'],
  ['orders/payment','Wallet','Unpaid invoices',open.filter(o=>o.invoice&&balance(o)>0).length,'orange'],
  ['orders/buy','ShoppingBag','Paid, awaiting purchase',paid.length,'mint'],
  ['warehouse/wait','Package','Awaiting arrival in China',wait.length,'blue'],
@@ -175,10 +176,10 @@ function render(){
 }
 
 function orderRow(o){
- return btn('go:order/'+o.id,`${avatar(doc(o).name,o.id)}<div class="grow"><b>${e(doc(o).name)}</b><small>${ref(o)} · ${service(doc(o))}</small></div><div class="end">${pill(...status(o))}<small>${money(price(doc(o)).total+storage(o))}</small></div>${I('ChevronRight')}`,'','line tap')
+ return btn('go:order/'+o.id,`${avatar(doc(o).name,o.id)}<div class="grow"><b>${e(doc(o).name)}</b><small>${ref(o)} · ${service(doc(o))}</small>${orderPreview(o)}</div><div class="end">${pill(...status(o))}<small>${money(price(doc(o)).total+storage(o))}</small></div>${I('ChevronRight')}`,'','line tap')
 }
 function orderList(){
- const group={active:o=>!complete(o),open:o=>!o.invoice,quotes:o=>!!o.raw,invoices:o=>!!o.invoice,payment:o=>o.invoice&&balance(o)>0,paid:o=>funded(o)&&balance(o)<=0&&!complete(o),done:complete,buy:o=>funded(o)&&!o.existing&&!o.ordered}
+ const group={active:o=>!complete(o),open:o=>!o.invoice&&o.raw,quotes:o=>!!o.raw,invoices:o=>!!o.invoice,payment:o=>o.invoice&&balance(o)>0,paid:o=>funded(o)&&balance(o)<=0&&!complete(o),done:complete,buy:o=>funded(o)&&!o.existing&&!o.ordered}
  const list=db.orders.filter(o=>(group[key]?.(o)??true)&&match(o))
  if(key==='invoices')return list.map(o=>btn('doc:'+o.id+':Invoice',avatar(o.invoice.name,o.id)+'<div class="grow"><b>'+e(o.invoice.name)+'</b><small>'+inv(o)+' · '+date(o.issued)+'</small></div><div class="end">'+pill(balance(o)>0?'Payment due':'Paid',balance(o)>0?'honey':'mint')+'<small>'+money(o.original.total_cents)+'</small></div>'+I('ChevronRight'),'','line tap')).join('')||empty('No matching invoices')
  if(key==='quotes'){
@@ -187,7 +188,7 @@ function orderList(){
  }
  return list.map(orderRow).join('')||empty('No orders match this view')
 }
-const match=o=>[o.q?.name,o.q?.phone,doc(o).name,doc(o).phone,ref(o),inv(o),...items(o).map(i=>i.name),...o.parcels.map(p=>p.tracking)].join(' ').toLowerCase().includes(term.toLowerCase())
+const match=o=>[billingPhone(o),o.savedOrder?.customer_name,o.supplier,contact(o).name,contact(o).phone,contact(o).address,o.q?.name,o.q?.phone,doc(o).name,doc(o).phone,ref(o),inv(o),...items(o).map(i=>i.name),...o.parcels.map(p=>p.tracking)].join(' ').toLowerCase().includes(term.toLowerCase())
 function orders(){
  return `${orderStrip()}<div class="between wrap">${tab([['all','All orders'],['quotes','Quotes'],['invoices','Invoices'],['payment','Awaiting payment'],['paid','Paid'],['done','Completed'],...(['buy','active','open'].includes(key)?[[key,key==='buy'?'To purchase':key==='open'?'Open quotes':'Active']]:[])],key||'all','orders/')}${search('Name, order or item')}</div><section class="card list" id="results">${orderList()}</section>`
 }
@@ -196,6 +197,7 @@ const amountRows=q=>{const p=price(q);if(p.combined)return details([['Goods',mon
 const itemRows=q=>q.items.map(i=>`<div class="line">${ico('Package','honey')}<div class="grow"><b>${e(i.name)}</b><small>${i.qty} ${i.qty===1?'unit':'units'} · ${i.weight?kg(i.weight*(i.weightType==='line'?1:i.qty)):'Weight on invoice'}${i.cargo?' · '+(i.cargo==='normal'?'Standard':'Battery'):''}</small></div>${q.service==='goods'&&i.price!=null?'<b>¥ '+(i.price*(i.priceType==='line'?1:i.qty)).toFixed(2)+'</b>':''}</div>`).join('')
 function activityHistory(o){
  const list=[...(o.raw?[{at:o.created,text:'Quote created'}]:[]),...o.log,...o.payments.map(x=>({at:x.at,text:'Payment · '+money(x.amt)+' · '+x.method}))]
+ if(o.savedOrder?.accepted)list.push({at:o.savedOrder.accepted,text:'Order recorded'})
  if(o.issued)list.push({at:o.issued,text:'Invoice issued'})
  if(o.ordered)list.push({at:o.ordered,text:o.invoice.service==='goods'?'Order placed':'Supplier order confirmed'})
  for(const p of o.parcels){
@@ -210,12 +212,12 @@ function activityHistory(o){
 function orderView(o){
  const q=doc(o),bal=balance(o)
  return `<div class="between wrap">${back('orders','All orders')}${o.invoice?btn('track:'+o.id,'Customer tracking','Eye'):''}</div>
- <div class="card pad between wrap orderHero">${wave}<div class="row">${avatar(q.name,o.id)}<div class="grow"><h2>${e(q.name)}</h2><small>${e(q.phone)} · ${service(q)}</small></div></div><div class="actions">${pill(...status(o))}${nextBtn(o)}</div></div>
- <div class="split"><div class="stack">${panel(counts('Products',totalQty(o)),itemRows(q),btn('edit:'+o.id,o.invoice?'Edit invoice':'Edit quote','Pencil','link'))}
- ${panel('Warehouse & shipping',o.invoice?shipmentSummary(o)+(o.existing?'':o.parcels.map(p=>parcelBlock(o,p)).join('')):empty('Issue an invoice to start tracking','Package'),remaining(o)&&o.ordered?btn('receive:'+o.id,'Receive items','Plus','link'):'')}
+ <div class="card pad between wrap orderHero">${wave}<div class="row">${avatar(q.name,o.id)}<div class="grow"><h2>${e(q.name)}</h2><small>${billingPhone(o)?e(billingPhone(o))+' · ':''}${service(q)}</small></div></div><div class="actions">${pill(...status(o))}${o.savedOnly?'':nextBtn(o)}</div></div>
+ <div class="split"><div class="stack">${panel(counts('Products',totalQty(o)),orderProducts(o),o.savedOnly?'':btn('edit:'+o.id,o.invoice?'Edit invoice':'Edit quote','Pencil','link'))}
+ ${o.savedOnly?'':panel('Warehouse & shipping',o.invoice?shipmentSummary(o)+(o.existing?'':o.parcels.map(p=>parcelBlock(o,p)).join('')):empty('Issue an invoice to start tracking','Package'),remaining(o)&&o.ordered?btn('receive:'+o.id,'Receive items','Plus','link'):'')}
  ${panel('Activity history',activityHistory(o))}</div>
- <div class="stack">${panel('Documents',documentRows(o))}
- ${panel('Payments',`${details([[o.invoice?'Invoice':'Quoted amount',money(price(q).total)],['Storage fees',money(storage(o))],['Payments','− '+money(paid(o))],[bal<0?'Credit':'Outstanding',money(Math.abs(bal)),'total']])}${o.payments.map((p,i)=>`<div class="line">${ico('Check','mint')}<span class="grow">${e(p.method)}<small>${dt(p.at)}</small></span><b>${money(p.amt)}</b></div>`).join('')}<div class="actions sp gap">${o.invoice&&bal>0?btn('pay:'+o.id,'Record payment','Plus'):''}${o.ordered?btn('buy:'+o.id,'Purchase date','CalendarDays'):''}</div>`)}
+ <div class="stack">${orderFacts(o)}${o.savedOnly?'':panel('Documents',documentRows(o))}
+ ${panel('Payments',`${details([...orderCharges(o),[o.invoice?'Invoice total':o.savedOnly?'Order total':'Quoted amount',money(price(q).total)],['Storage fees',money(storage(o))],['Payments','− '+money(paid(o))],[bal<0?'Credit':'Outstanding',money(Math.abs(bal)),'total']])}${o.payments.map((p,i)=>`<div class="line">${ico('Check','mint')}<span class="grow">${e(p.method)}<small>${dt(p.at)}</small></span><b>${money(p.amt)}</b></div>`).join('')}<div class="actions sp gap">${o.invoice&&bal>0?btn('pay:'+o.id,'Record payment','Plus'):''}${o.ordered?btn('buy:'+o.id,'Purchase date','CalendarDays'):''}</div>`)}
  </div></div>`
 }
 function show(title,html,wide=false){
@@ -505,8 +507,8 @@ function more(){
 }
 function customerList(){
  const grouped=new Map()
- for(const o of db.orders.filter(match)){const k=doc(o).phone;if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(o)}
- return [...grouped.values()].map(list=>{const o=list[0];return `<div class="card pad"><div class="row">${avatar(doc(o).name,o.id)}<div class="grow"><h2>${e(doc(o).name)}</h2><small>${e(doc(o).phone)}</small></div>${btn('new:'+o.id,'Quote','Plus','link')}</div><div class="sp separate">${list.map(orderRow).join('')}</div></div>`}).join('')||empty('No matching customers')
+ for(const o of db.orders.filter(match)){const k=billingPhone(o)||o.id;if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(o)}
+ return [...grouped.values()].map(list=>{const o=list[0];return `<div class="card pad"><div class="row">${avatar(doc(o).name,o.id)}<div class="grow"><h2>${e(doc(o).name)}</h2><small>${e(billingPhone(o))}</small></div>${btn('new:'+o.id,'Quote','Plus','link')}</div><div class="sp separate">${list.map(orderRow).join('')}</div></div>`}).join('')||empty('No matching customers')
 }
 function customers(){return `<div class="between wrap">${back('more','More')}${search('Find a customer')}</div><div class="grid" id="results">${customerList()}</div>`}
 function calculator(){
@@ -557,7 +559,7 @@ function click(a){
  case 'import':editor();$('#importImage').open=true;$('#importImage').scrollIntoView({block:'center'});break
  case 'bankSettings':bankSettings();break
  case 'quoteSettings':quoteSettings();break
- case 'new':editor(null,o?{...copy(doc(o)),rates:copy(db.rates),items:[unit()]}:null);break
+ case 'new':editor(null,o?{...copy(doc(o)),phone:billingPhone(o),rates:copy(db.rates),items:[unit()]}:null);break
  case 'edit':editor(o);break
  case 'issue':case 'pay':case 'buy':transact(op,o,k);break
  case 'doc':documentView(o,k);break

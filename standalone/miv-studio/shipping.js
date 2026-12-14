@@ -1,7 +1,10 @@
 // Read both parcel systems by invoice ID. A missing receipt never implies a physical location.
 const zones={waiting:'Awaiting confirmation',china:'China',transit:'In transit',sa:'South Africa',na:'Namibia',done:'Completed'}
 const shipmentLink=o=>'shipment/'+o.original.id
-const contact=o=>db.contacts[o.original.id]||{name:o.invoice.name,phone:o.invoice.phone,address:''}
+const contact=o=>(o.original&&db.contacts[o.original.id])||{
+ name:doc(o).name||o.savedOrder?.customer_name||'',phone:billingPhone(o),
+ address:o.savedOrder?.source.deliveryAddress||o.savedOrder?.source.address||o.raw?.deliveryAddress||o.raw?.address||''
+}
 const collectionFor=p=>(p.dates?p:batch(p.batch))?.saCollection
 const eventTime=([day,time]=[])=>day?day+(time?'T'+time:''):''
 const legacyStage=r=>Object.keys(db.milestones).indexOf(r.stage)
@@ -43,7 +46,7 @@ function shipmentList(){
   const {o,p,r,zone}=x,c=contact(o),n=zone==='china'?0:zone==='sa'?1:zone==='na'||zone==='done'?3:2
   return `<section class="card pad shipCard">
   <div class="between wrap"><span class="eyebrow">${I('MapPin')} ${zones[zone]}</span>${pill(r?.delay?'Delayed':x.status,r?.delay?'rose':['na','done'].includes(zone)?'mint':zone==='waiting'?'soft':'honey')}</div>
-  ${btn('go:'+shipmentLink(o),avatar(c.name,o.id)+'<div class="grow"><h2>'+e(c.name)+'</h2><small>'+inv(o)+' · '+ref(o)+'</small></div>'+I('ChevronRight'),'','row block rowBtn')}
+  ${btn('go:'+shipmentLink(o),avatar(c.name,o.id)+'<div class="grow"><h2>'+e(c.name)+'</h2><small>'+inv(o)+' · '+ref(o)+'</small>'+orderPreview(o)+'</div>'+I('ChevronRight'),'','row block rowBtn')}
   <div class="shipBand tile${n}">${wave}${ico(p?.batch?'Plane':'Package')}<div class="grow"><b>${e(x.label)}${p?.batch?' · '+e(p.batch):''}</b><small>${x.at?dt(x.at):e(x.status)}</small></div></div>
   <div class="between wrap">${link('go:order/'+o.id,'Open order')}${btn('go:'+shipmentLink(o),zone==='done'?'View history':'Manage shipment','','btn dark')}</div></section>`
  }).join('')
@@ -67,7 +70,7 @@ function shipments(){
 }
 function shipmentSummary(o){
  const list=parcelLocations(o)
- return `<div class="stack tight">${list.map(x=>`<div class="line">${ico('MapPin',x.zone==='na'?'mint':'honey')}<div class="grow"><b>${e(x.label)} · ${zones[x.zone]}</b><small>${e(x.status)} ${dt(x.at)}</small></div></div>`).join('')}
+ return `<div class="stack tight">${list.map(x=>`<div class="line">${ico('MapPin',x.zone==='na'?'mint':'honey')}<div class="grow"><b>${e(x.label)} · ${zones[x.zone]}</b><small>${e(x.status)} ${dt(x.at)}</small>${x.r?parcelDetails(o,x.r):''}</div></div>`).join('')}
  ${btn('go:'+shipmentLink(o),'Manage shipment','Plane','btn yellow')}</div>`
 }
 function editContact(o){
@@ -109,13 +112,14 @@ function shipmentDetail(){
    ${parcelBlock(o,p)}</section>`
   }
  }
- return `${back('shipments','Shipments')}<div class="split shipmentDetail"><div class="stack">${info}${documents}</div><div class="stack">${body}</div></div>`
+ return `${back('shipments','Shipments')}<div class="split shipmentDetail"><div class="stack">${info}${panel(counts('Products',totalQty(o)),orderProducts(o))}${documents}</div><div class="stack">${body}</div></div>`
 }
 function trackedParcel(o,r){
  const id=o.id+':'+r.id,seq=Object.keys(db.milestones),pos=legacyStage(r)
  const rows=seq.slice(2).filter((s,k)=>r.times[s]||k+2===pos+1)
  return `<section class="card pad stack"><div class="between wrap"><h2>${e(r.label)}</h2>${pill(db.milestones[r.stage],'mint')}</div>
  <div class="airstrip tile2">${wave}${stageRoute(pos>=9?4:pos>=8?3:pos>=6?2:pos>=4?1:0)}</div>
+ ${parcelDetails(o,r)}
  ${r.delay?'<div class="note orange">'+e(r.delay)+'</div>':''}
  <div class="between wrap"><div><small>South Africa ETA</small>${date(r.eta_sa)}</div><div><small>Namibia ETA</small>${date(r.eta_na)}</div>${btn('eta:'+id,'Edit dates','Pencil','link')}</div>
  ${pos<seq.length-1?btn('milestone:'+id,'Update shipment','Plus','btn yellow'):''}

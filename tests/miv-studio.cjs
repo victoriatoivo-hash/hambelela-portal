@@ -287,6 +287,48 @@ echo 'ok';`)
     await submit()
     assert.equal(await ev('order("qq_test").original.total_cents'),42000)
     console.log('Verified historical quotes and invoices, recorded totals and document settings')
+    // A pre-sync order without an invoice and an unrelated owner's record.
+    fs.writeFileSync(path.join(app,'seed-order.php'),`<?php
+require __DIR__.'/bootstrap.php';require __DIR__.'/tracking-store.php';
+require_role('owner_admin');
+foreach([1,2] as $who){
+ $quote=['quoteType'=>'goods_delivery','items'=>[['name'=>'Travel case','quantity'=>2,'totalWeight'=>1.7,'source'=>'Warehouse A']]];
+ mt_exec("INSERT INTO miv_shipping_orders(quote_reference,customer_name,phone,products_total,shipping_total,total_amount,total_weight,payment_plan,order_stage,quote_json,created_by) VALUES(?,?,?,200,75,275,1.7,'split','products_paid',?,?)",['ORDER-'.$who,'Past customer','55500'.$who,json_encode($quote),$who]);
+ mt_exec("INSERT INTO miv_shipping_payments(order_id,component,amount,payment_method,paid_at,note) VALUES(?, 'products',200,'EFT','2026-01-05','Deposit')",[db()->lastInsertId()]);
+}
+mt_exec("INSERT INTO miv_shipping_orders(quote_reference,customer_name,phone,products_total,shipping_total,total_amount,total_weight,payment_plan,order_stage,quote_json,created_by) VALUES('OLD-101','Archive','1234',200,220,420,1,'split','products_paid',?,1)",[json_encode(['items'=>[['name'=>'Blanket','quantity'=>1,'totalWeight'=>1,'totalItemCny'=>80,'source'=>'Original supplier']]])]);
+mt_exec("INSERT INTO miv_shipping_payments(order_id,component,amount,payment_method,paid_at,note) VALUES(?, 'products',200,'Bank transfer','2026-01-05','Part payment')",[db()->lastInsertId()]);
+echo 'ok';`)
+    assert.equal(await (await p.request.post(url+'/seed-order.php')).text(),'ok')
+    await p.reload();await wait()
+    assert.equal(await ev("db.orders.filter(x=>x.reference==='ORDER-1').length"),1)
+    assert.equal(await ev("JSON.stringify(db).includes('555002')"),false)
+    const oldId=await ev("db.orders.find(x=>x.reference==='ORDER-1').id")
+    await go('orders')
+    await p.locator('#search').fill('555001')
+    await a('go:order/'+oldId)
+    const savedText=await p.locator('#app').innerText()
+    for(const t of ['Past customer','Travel case','1.7 kg','Warehouse A','Goods now','EFT','N$ 75.00'])assert(savedText.includes(t),t)
+    assert.equal(await ev('balance(order(key))'),7500)
+    assert.equal(await p.locator('[data-a="issue:'+oldId+'"]').count(),0)
+    assert(await ev('document.documentElement.scrollWidth<=innerWidth'))
+    await go('order/'+archiveId)
+    assert.equal(await ev('balance(order(key))'),0)
+    assert.equal(await ev('order(key).payments.length'),1)
+    const detailText=await p.locator('#app').innerText()
+    for(const t of ['Customer Contact','11111','Counter 2','1 received · 1 assigned','Pay in full'])assert(detailText.includes(t),t)
+    assert(await ev('document.documentElement.scrollWidth<=innerWidth'))
+    await go('shipment/'+archiveInvoice)
+    assert((await p.locator('.shipmentDetail').innerText()).includes('1 × Scarf'))
+    assert((await p.locator('.shipmentDetail').textContent()).includes('Previous dispatch'))
+    await go('shipment/'+uploadInvoice)
+    assert.equal(await p.locator('.shipmentDetail a[href*="photo="]').count(),1)
+    await go('order/qq_test')
+    const linkedText=await p.locator('#app').innerText()
+    for(const t of ['¥ 80.00','Original supplier','Bank transfer','Archive edited','Goods outstanding'])assert(linkedText.includes(t),t)
+    assert.equal(await ev("db.orders.filter(x=>x.reference==='OLD-101').length"),1)
+    assert.equal(await ev('balance(order(key))'),22000)
+    console.log('Verified order history, owner isolation, allocations, contact edits and photo links')
     await go('more')
     await p.locator('[data-a="go:budget"]').click()
     await p.waitForSelector('.money-grid'); await p.setViewportSize({width:390,height:844}); await p.waitForTimeout(350); await p.screenshot({path:path.join(os.tmpdir(),'budgettest.png')})

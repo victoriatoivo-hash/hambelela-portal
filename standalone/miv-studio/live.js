@@ -42,11 +42,12 @@ async function loadAccount(){
   o.invoice.recorded={singleLeg:i.freight_sa_nam_cents==null,weight:+i.weight,kg:+i.weight,goods:i.products_cents,cn:i.freight_china_sa_cents??i.freight_cents,na:i.freight_sa_nam_cents??0,fee:i.alipay_cents||0,admin:i.admin_cents,total:i.total_cents}
   o.original=i;o.issued=i.issued_on+'T00:00';o.number=i.number;o.nativePaid=t.paid||0
   o.routes=t.routes||[]
-  o.receivedCount=t.received||0
+  o.receiving=t.receiving
+  o.receivedCount=t.receiving?.received??t.received??0
   o.trackerVersion=t.version
   o.paidOn=t.paidOn
   o.enabled=t.enabled;o.confirmed=t.confirmed;o.delivered=!!t.delivered
-  o.payments=(t.receipts||[]).map(r=>({at:String(r.paid_at).replace(' ','T').slice(0,16),amt:cents(r.amount),method:r.note||'Payment'}))
+  o.payments=(t.receipts||[]).map(r=>({at:String(r.paid_at).replace(' ','T').slice(0,16),amt:cents(r.amount),method:[r.method,r.note].filter(Boolean).join(' · ')||'Payment'}))
   const extraPaid=o.nativePaid-paid(o)
   if(extraPaid>0)o.payments.push({amt:extraPaid,method:'Previously confirmed',at:t.paidOn||o.issued})
   if(saved){
@@ -57,6 +58,7 @@ async function loadAccount(){
    o.log=(t.events||[]).map(x=>({at:x.when,text:x.parcel+' · '+x.name}))
   }
  }
+ populateOrderDetails(orders,state,deleted)
  orders.sort((a,b)=>(b.issued||b.created).localeCompare(a.issued||a.created))
  workspace=ws
  return {contacts:{...extra.contacts},milestones:state.stages||{},bank:list.bank||{},name:extra.name||ws.name||'MIV',city:extra.city||'Windhoek',rates:{...storedRates(accountSettings),fee:accountSettings.fee||'freight'},
