@@ -1,0 +1,62 @@
+body,body.month-page{background:radial-gradient(ellipse at 4% 8%,#f6efc9,transparent 53%),radial-gradient(ellipse at 92% 0%,#cfe4f4,transparent 60%),#eeeee8;background-attachment:fixed;min-height:100vh;font-family:"MIV Manrope",sans-serif}
+body:has(.studioNav){padding-left:235px}
+.studioNav{box-sizing:border-box;font:600 14px/1.4 "MIV Manrope",sans-serif;position:fixed;top:18px;left:18px;bottom:18px;width:206px;padding:24px 14px;background:#302e3a;border-radius:29px;z-index:30;display:flex;flex-direction:column;gap:8px;box-shadow:0 12px 30px #3632461e;overflow:auto}
+.studioNav a{display:flex;align-items:center;color:white;gap:13px;padding:15px;text-decoration:none;border-radius:18px}
+.studioNav a:hover{background:#ffffff18}
+.studioNav .selected{background:#ffdf43;color:#282531}
+.studioNav svg,.studioIdentity svg{width:20px;height:20px;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.75;fill:none}
+.studioIdentity{display:flex;align-items:center;gap:13px;color:#252430;font-weight:760;font-size:17px}
+.studioNav .studioIdentity{margin:0 9px 29px;color:#fff}
+.studioIdentity svg{width:38px;height:38px;stroke:none}
+.studioIdentity span{display:block;letter-spacing:.13em;font-size:10px}
+body:has(.studioNav) :is(.account-bar,.miv-tabs,.mt-nav){display:none!important}
+body:has(.studioNav) main.workspace{padding-top:20px}
+body .mt-page{font-family:"MIV Manrope",sans-serif;font-size:14px;color:#2c2a35}
+body .mt-page .miv-card{border-radius:21px;border:0;background:white;box-shadow:0 8px 24px #34334308}
+body .mt-page .miv-hero{background:linear-gradient(112deg,#ffea52,#ffdc32);border:0;color:#282531;padding:22px;border-radius:21px;position:relative;overflow:hidden;isolation:isolate}
+body .mt-page .miv-hero :is(p,h1,span){color:inherit}
+body .mt-page .miv-hero h1{font-size:26px;letter-spacing:-.055em}
+body .mt-page .miv-hero-rate{display:none}
+.mt-page .ticket-art{position:absolute;right:-4%;height:175%;top:-38%;z-index:-1;color:white;opacity:.46;stroke-width:1.5}
+body .mt-page .miv-btn{background:#302e3a;border-radius:28px;color:white;font-weight:650}
+body .mt-page .mt-customer-eta{background:#e6dcfc;border-radius:16px}
+body .mt-page .mt-confirmed-timeline li:before{background:#2a9c89}
+body .mt-page .mt-customer-reference{background:#caecdf}
+body .mt-page:has(#mtLookup){max-width:600px;padding-top:22px}
+.mt-page .studioIdentity{margin-bottom:18px}
+.mt-page .mt-timeline li strong{font-weight:650}
+@media(max-width:970px){
+body:has(.studioNav){padding:0 0 calc(94px + env(safe-area-inset-bottom))}
+.studioNav{inset:auto auto calc(12px + env(safe-area-inset-bottom)) 50%;transform:translateX(-50%);width:min(94%,620px);border-radius:24px;padding:6px;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}
+.studioNav .studioIdentity{display:none}
+.studioNav a{box-sizing:border-box;font-size:10px;line-height:1.4;min-height:45px;padding:5px 1px;flex-direction:column;justify-content:center;gap:3px}
+.studioNav svg{width:16px;height:16px}
+body.month-page .money-mark{width:32px;height:32px}
+body.month-page .money-mark svg,body.month-page .wallet-pair svg,body.month-page .wallet-quick svg,body.month-page .entry-row svg{height:15px;width:15px}
+body.month-page .money-toolbar h1{font-size:23px}
+body.month-page .money-column h2{font-size:20px}
+body.month-page .ring-box #budgetPie{width:min(100%,152px)}
+body.month-page .ring-center strong{font-size:14px}
+body.month-page .money-column{gap:10px;padding:11px}
+body.month-page .report-track{height:6px}
+body.month-page .money-box{padding:14px}
+body.month-page .money-switch button{font-size:12px}
+body .mt-page .miv-hero h1{font-size:22px}
+}
+@media(max-width:370px){.studioNav a{font-size:9px}}
+@media print{.studioNav{display:none!important}body:has(.studioNav){padding:0}}
+
+@media(max-width:600px){
+ body.month-page .money-head{gap:7px;flex-wrap:wrap;margin-top:8px}
+ body.month-page .money-head label{padding:4px 7px;flex:0 0 auto}
+ body.month-page .money-head label #monthPick{min-width:0;width:135px;min-height:34px;height:34px;font:600 12px "MIV Manrope",sans-serif;padding:0}
+ body.month-page .money-head label span{display:none}
+ body.month-page .money-id{gap:7px;flex:1;min-width:130px}
+ body.month-page .money-id strong{font-size:15px}
+ body.month-page .money-mark{flex:none}
+ body.month-page .money-switch{flex-wrap:wrap;justify-content:space-between;gap:3px}
+ body.month-page .money-switch button{padding:9px 6px;font-size:11px}
+ body.month-page .money-switch svg{width:13px;height:13px}
+ .studioNav{box-sizing:border-box}
+}
+@media(max-width:370px){body.month-page .money-switch button{flex:1 1 40%}}
