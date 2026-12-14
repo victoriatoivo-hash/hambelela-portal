@@ -676,11 +676,9 @@ function mt_customer_timeline(array $i,array $t,bool $private): void{
   elseif(in_array($stage,['shipped','transit_sa'],true))$estimates['Estimated arrival in South Africa']=$p['eta_sa'];
   elseif(!in_array($stage,['awaiting','ready','completed'],true))$estimates['Estimated arrival in Namibia']=$p['eta_na'];
   if($pickup=mt_pickup_eta($p))$estimates['Estimated collection in South Africa']=$pickup;
-  $status=match($stage){
-   'paid','ordered','scheduled'=>'Not yet shipped',
-   'ready'=>'Ready for collection',
-   default=>mt_label($stage)
-  };
+  $status=mt_label($stage);
+  if(in_array($stage,['paid','ordered','scheduled'],true))$status='Not yet shipped';
+  elseif($stage==='ready')$status='Ready for collection';
   $cards[]=['number'=>$index+1,'status'=>$status,'items'=>$items,'estimates'=>$estimates,
    'ready'=>$stage==='ready','done'=>$stage==='completed','events'=>array_reverse($history),
    'delayed'=>(bool)$p['delay'],'reason'=>$private?$p['delay']:null];
