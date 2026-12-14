@@ -27,7 +27,7 @@ async function loadAccount(){
  const extra=ws.data||{}
  const orders=rows.map(({value:q,rev})=>{
   const id='q'+encodeURIComponent(q.id)
-  return {id,q:unpack(q),raw:q,reference:q.reference||q.id,rev,created:dateTime(q.createdAt)||'',payments:[],parcels:[],log:[]}
+  return {id,q:readQuote(q),raw:q,reference:q.reference||q.id,rev,created:dateTime(q.createdAt)||'',payments:[],parcels:[],log:[]}
  })
  for(const i of list.invoices){
   const matches=orders.filter(o=>!o.invoice&&i.source_reference&&o.reference===i.source_reference)
@@ -38,7 +38,8 @@ async function loadAccount(){
   }
   const t=state.invoices[i.id]||{}, saved=extra.orders?.[i.id]
   o.invoice=invoiceDoc(i,o.q)
-  o.invoice.recorded={weight:+i.weight,kg:+i.weight,goods:i.products_cents,cn:i.freight_china_sa_cents??i.freight_cents,na:i.freight_sa_nam_cents??0,fee:i.alipay_cents||0,admin:i.admin_cents,total:i.total_cents}
+  o.invoice.compatible=!!o.invoice.compatible
+  o.invoice.recorded={singleLeg:i.freight_sa_nam_cents==null,weight:+i.weight,kg:+i.weight,goods:i.products_cents,cn:i.freight_china_sa_cents??i.freight_cents,na:i.freight_sa_nam_cents??0,fee:i.alipay_cents||0,admin:i.admin_cents,total:i.total_cents}
   o.original=i;o.issued=i.issued_on+'T00:00';o.number=i.number;o.nativePaid=t.paid||0
   o.enabled=t.enabled;o.confirmed=t.confirmed;o.delivered=!!t.delivered
   o.payments=(t.receipts||[]).map(r=>({at:String(r.paid_at).replace(' ','T').slice(0,16),amt:cents(r.amount),method:r.note||'Payment'}))
@@ -54,7 +55,7 @@ async function loadAccount(){
  }
  orders.sort((a,b)=>(b.issued||b.created).localeCompare(a.issued||a.created))
  workspace=ws
- return {name:extra.name||ws.name||'MIV',city:extra.city||'Windhoek',rates:{...storedRates(accountSettings),fee:accountSettings.fee||'freight'},
+ return {bank:list.bank||{},name:extra.name||ws.name||'MIV',city:extra.city||'Windhoek',rates:{...storedRates(accountSettings),fee:accountSettings.fee||'freight'},
   orders,batches:extra.batches||[],ledger:extra.ledger||[],limits:extra.limits||{Freight:0,Purchases:0,Operations:0},
   cnFree:extra.cnFree??0,naFree:extra.naFree??0,cnFee:extra.cnFee??0,naFee:extra.naFee??0,configured:!!extra.configured}
 }
@@ -63,16 +64,16 @@ async function saveWorkspace(operation){
  const data={name,city,batches,ledger,limits,naFree,cnFree,naFee,cnFee,configured,orders:Object.fromEntries(orders.filter(o=>o.original&&o.ordered&&!o.existing).map(o=>[o.original.id,stateFor(o)]))}
  await request('/studio-state.php',{owner,revision:workspace.revision,operation,data})
 }
-function saveRates(){
+function saveRates(extra={}){
  const r=db.rates
- return request('/api.php',{action:'shipping_sync',key:'settings',rev:settingsRecord?.rev||0,owner,value:{...accountSettings,normalRate:r.normal,batteryRate:r.battery,fxRate:r.fx,namRate:r.nam,adminRate:r.admin,fee:r.fee}})
+ return request('/api.php',{action:'shipping_sync',key:'settings',rev:settingsRecord?.rev||0,owner,value:{...accountSettings,normalRate:r.normal,batteryRate:r.battery,fxRate:r.fx,namRate:r.nam,adminRate:r.admin,fee:r.fee,...extra}})
 }
 function saveQuote(o){
  return request('/api.php',{action:'shipping_sync',owner,key:'quote:'+o.raw.id,rev:o.rev,value:pack(o.q,o.raw.id,o.reference,o.raw)})
 }
 async function issueInvoice(o,at){
  if(!o.rev)await request('/api.php',{action:'shipping_sync',owner,key:'quote:'+o.raw.id,rev:0,value:o.raw})
- await request('/api.php',{action:'invoice_issue',source_reference:o.reference,quote_total:decimal(price(o.q).total),issued_on:at.slice(0,10),request_id:crypto.randomUUID(),...invoicePayload(o.q)})
+ await request('/api.php',{action:'invoice_issue',source_reference:o.reference,quote_total:decimal(price(o.q).total),issued_on:at.slice(0,10),request_id:crypto.randomUUID(),...(o.q.compatible?invoicePayload(o.q):savedQuotePayload(o))})
 }
 async function updateInvoice(o,q){
  await request('/api.php',{action:'invoice_update',invoice_id:o.original.id,revision:o.original.revision||0,request_id:crypto.randomUUID(),...invoicePayload(q)})

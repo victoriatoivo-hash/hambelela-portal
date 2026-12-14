@@ -13,5 +13,6 @@ header('Cache-Control: private, no-store');
 <div id="app"><main class="tracker"><div class="card pad">Loading your orders…</div></main></div>
 <dialog id="sheet"></dialog><div id="toast" role="status"></div>
 <template id="art"><!--ART--></template>
-<script src="/assets/js/studio.js?v=<?=substr(hash_file('sha256',__DIR__.'/assets/js/studio.js'),0,12)?>"></script>
+<script defer src="/assets/js/studio-pdf-4.2.1.js"></script>
+<script defer src="/assets/js/studio.js?v=<?=substr(hash_file('sha256',__DIR__.'/assets/js/studio.js'),0,12)?>"></script>
 </body></html>

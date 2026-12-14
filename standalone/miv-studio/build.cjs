@@ -14,8 +14,21 @@ const icons=read('icons.json')
 const design=read('design.js').replace('/*wave*/',()=>JSON.stringify(wave)).replace('/*palette*/',palette)
 const live=read('live.js').replace('/*PLANNER_CONVERTERS*/',()=>converters)
 const app=read('app.js')
+const writer=bundle['standalone/miv/assets/js/miv-shipping.js']
+// Keep issued PDFs consistent with the documents customers received before Studio.
+const pdf='const defaultTerms='+JSON.stringify(writer.match(/disclaimer:'([^']+)'/)[1])+';\n'+part(writer,'function feeLines','function restrictAlipay')+
+ part(writer,'function invoiceService','function invoiceLine')+
+ part(writer,'function invoiceBankLines','let billingOriginal')+
+ part(writer,'const invoiceGradient=',"$('#newInvoice').onclick")+
+ 'function invoiceMoney(c){return money(c)}\n'+
+ 'function makePdf(q){const num=x=>Number(x)||0,money=x=>invoiceMoney(cents(x)),deliveryOnly=q=>q.quoteType==="delivery_only",roundMoney=n=>cents(n)/100;\n'+
+ part(writer,'function quoteFeeView','function calculate(')+
+ part(writer,'function makePdf(q){','async function sharePdf').slice('function makePdf(q){'.length)
+ .replace('q.disclaimer||settings.disclaimer','q.disclaimer')
+ .replace('if(!deliveryOnly(q))doc.text(money(num(i.totalItemCny)*num(q.rateSnapshot.fxRate))','if(!deliveryOnly(q)&&q.rateSnapshot?.fxRate&&i.totalItemCny!=null)doc.text(money(num(i.totalItemCny)*num(q.rateSnapshot.fxRate))')
+
 const license=part(read('../../standalone/miv-studio/license.txt'),'/*','END')
-const js="'use strict';\n"+license+'\nconst icons='+icons+';\n'+design+'\n'+live+'\n'+app
+const js="'use strict';\n"+license+'\nconst icons='+icons+';\n'+design+'\n'+live+'\n'+pdf+'\n'+read('documents.js')+'\n'+app
 if(/localStorage|Sample document|Demo workspace|function seed\(/.test(js))throw Error('Fixture code in production')
 out('assets/js/studio.js',js)
 out('assets/css/studio.css',font+read('style.css')+read('design.css'))
@@ -39,7 +52,21 @@ function nav(section){
  const links=[['home','House','Home'],['orders','ClipboardList','Orders'],['warehouse','Warehouse','Warehouse'],['shipments','Plane','Shipments'],['more','Ellipsis','More']]
  return '<nav class="studioNav" aria-label="Main">'+mark.replace('#2d2c36','#ffdf43').replace('#ffe34b','#302e3a')+links.map(([p,i,label])=>'<a href="/planner.php#'+p+'" '+(p===section?'class="selected" aria-current="page"':'')+'><svg aria-hidden="true" viewBox="0 0 24 24">'+icon[i]+'</svg>'+label+'</a>').join('')+'</nav>'
 }
+const oldEntry='if(!location.hash && !location.search)location.replace("/planner.php")'
+const openStudio=`function routeDocument(){
+ const args=new URLSearchParams(location.search),hash=location.hash.slice(1)
+ const jump=route=>location.replace('/planner.php'+(route?'#'+route:''))
+ for(const key of ['edit_invoice','invoice','quote']){
+  if(args.get(key)){jump('open/'+key+'/'+encodeURIComponent(args.get(key)));return}
+ }
+ if(['saved','quotes','quote','invoices','invoice'].includes(hash)){
+  jump(hash==='quote'?'new':hash.startsWith('inv')?'orders/invoices':'orders/quotes');return
+ }
+ if(!hash&&!location.search)jump('')
+}
+window.addEventListener('hashchange',routeDocument);routeDocument()`
 update('index.php',[
+ [oldEntry,openStudio],
  ['</head>',shellLink+'</head>'],
  ['<div class="account-bar">',nav('more')+'<div class="account-bar">']
 ])

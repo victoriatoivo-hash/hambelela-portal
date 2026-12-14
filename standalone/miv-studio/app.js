@@ -92,6 +92,20 @@ function readRoute(){
  if(!ready||busy)return
  if(sheet.open)sheet.close()
  ;[page,key='',filter='']=path().split('/')
+ if(page==='open'){
+  const keyBefore=key,match=db.orders.find(o=>key==='quote'?String(o.raw?.id)===decodeURIComponent(filter):o.original?.id===Number(filter))
+  window.history.replaceState(null,'','#'+(match?'order/'+match.id:'orders'))
+  readRoute()
+  if(!match){toast('Document unavailable');return}
+  if(keyBefore==='edit_invoice')editor(match)
+  else documentView(match,keyBefore==='quote'?'Quote':'Invoice')
+  return
+ }
+ if(['quotes','saved','invoices','quote','new'].includes(page)){
+  const create=page==='new'||page==='quote'
+  window.history.replaceState(null,'','#orders/'+(page==='invoices'?'invoices':'quotes'))
+  readRoute();if(create)editor();return
+ }
  if(page==='invoice'){
   const match=db.orders.find(o=>o.original?.id===Number(key))
   nav(match?'order/'+match.id:'orders');return
@@ -158,21 +172,23 @@ function orderRow(o){
  return btn('go:order/'+o.id,`${avatar(doc(o).name,o.id)}<div class="grow"><b>${e(doc(o).name)}</b><small>${ref(o)} · ${service(doc(o))}</small></div><div class="end">${pill(...status(o))}<small>${money(price(doc(o)).total+storage(o))}</small></div>${I('ChevronRight')}`,'','line tap')
 }
 function orderList(){
- const group={active:o=>!complete(o),open:o=>!o.invoice,quotes:o=>!!o.raw,payment:o=>o.invoice&&balance(o)>0,paid:o=>funded(o)&&balance(o)<=0&&!complete(o),done:complete,buy:o=>funded(o)&&!o.existing&&!o.ordered}
+ const group={active:o=>!complete(o),open:o=>!o.invoice,quotes:o=>!!o.raw,invoices:o=>!!o.invoice,payment:o=>o.invoice&&balance(o)>0,paid:o=>funded(o)&&balance(o)<=0&&!complete(o),done:complete,buy:o=>funded(o)&&!o.existing&&!o.ordered}
  const list=db.orders.filter(o=>(group[key]?.(o)??true)&&match(o))
+ if(key==='invoices')return list.map(o=>btn('doc:'+o.id+':Invoice',avatar(o.invoice.name,o.id)+'<div class="grow"><b>'+e(o.invoice.name)+'</b><small>'+inv(o)+' · '+date(o.issued)+'</small></div><div class="end">'+pill(balance(o)>0?'Payment due':'Paid',balance(o)>0?'honey':'mint')+'<small>'+money(o.original.total_cents)+'</small></div>'+I('ChevronRight'),'','line tap')).join('')||empty('No matching invoices')
  if(key==='quotes'){
   list.sort((a,b)=>Number(!!a.invoice)-Number(!!b.invoice))
   return list.map(o=>btn('doc:'+o.id+':Quote',avatar(o.q.name,o.id)+'<div class="grow"><b>'+e(o.q.name)+'</b><small>'+ref(o)+' · '+date(o.created)+'</small></div><div class="end">'+pill(o.invoice?'Invoiced':'Quote',o.invoice?'mint':'honey')+'<small>'+money(price(o.q).total)+'</small></div>'+I('ChevronRight'),'','line tap')).join('')||empty('No matching quotes')
  }
  return list.map(orderRow).join('')||empty('No orders match this view')
 }
-const match=o=>[doc(o).name,doc(o).phone,ref(o),inv(o),...items(o).map(i=>i.name),...o.parcels.map(p=>p.tracking)].join(' ').toLowerCase().includes(term.toLowerCase())
+const match=o=>[o.q?.name,o.q?.phone,doc(o).name,doc(o).phone,ref(o),inv(o),...items(o).map(i=>i.name),...o.parcels.map(p=>p.tracking)].join(' ').toLowerCase().includes(term.toLowerCase())
 function orders(){
- return `${orderStrip()}<div class="between wrap">${tab([['all','All orders'],['quotes','Quotes'],['payment','Awaiting payment'],['paid','Paid'],['done','Completed'],...(['buy','active','open'].includes(key)?[[key,key==='buy'?'To purchase':key==='open'?'Open quotes':'Active']]:[])],key||'all','orders/')}${search('Name, order or item')}</div><section class="card list" id="results">${orderList()}</section>`
+ return `${orderStrip()}<div class="between wrap">${tab([['all','All orders'],['quotes','Quotes'],['invoices','Invoices'],['payment','Awaiting payment'],['paid','Paid'],['done','Completed'],...(['buy','active','open'].includes(key)?[[key,key==='buy'?'To purchase':key==='open'?'Open quotes':'Active']]:[])],key||'all','orders/')}${search('Name, order or item')}</div><section class="card list" id="results">${orderList()}</section>`
 }
-const amountRows=q=>{const p=price(q);return details([['Goods',money(p.goods)],['China to South Africa',money(p.cn)],['South Africa to Namibia',money(p.na)],['Payment fees',money(p.fee)],['Administration',money(p.admin)],['Total · '+kg(p.weight),money(p.total),'total']])}
-const itemRows=q=>q.items.map(i=>`<div class="line">${ico('Package','honey')}<div class="grow"><b>${e(i.name)}</b><small>${i.qty} units · ${i.weight?kg(i.weight*(i.weightType==='line'?1:i.qty)):'Weight on invoice'} · ${i.cargo==='normal'?'Standard':'Battery'}</small></div>${q.service==='goods'&&i.price!=null?'<b>¥ '+(i.price*(i.priceType==='line'?1:i.qty)).toFixed(2)+'</b>':''}</div>`).join('')
-function history(o){
+const amountRows=q=>{const p=price(q);if(p.combined)return details([['Goods',money(p.goods)],['Shipping and fees',money(p.shipping)],['Total · '+kg(p.weight),money(p.total),'total']])
+ return details([['Goods',money(p.goods)],...(p.singleLeg?[['China to Namibia',money(p.cn)]]:[['China to South Africa',money(p.cn)],['South Africa to Namibia',money(p.na)]]),['Payment fees',money(p.fee)],['Administration',money(p.admin)],['Total · '+kg(p.weight),money(p.total),'total']])}
+const itemRows=q=>q.items.map(i=>`<div class="line">${ico('Package','honey')}<div class="grow"><b>${e(i.name)}</b><small>${i.qty} units · ${i.weight?kg(i.weight*(i.weightType==='line'?1:i.qty)):'Weight on invoice'}${i.cargo?' · '+(i.cargo==='normal'?'Standard':'Battery'):''}</small></div>${q.service==='goods'&&i.price!=null?'<b>¥ '+(i.price*(i.priceType==='line'?1:i.qty)).toFixed(2)+'</b>':''}</div>`).join('')
+function activityHistory(o){
  const list=[...(o.raw?[{at:o.created,text:'Quote created'}]:[]),...o.log,...o.payments.map(x=>({at:x.at,text:'Payment · '+money(x.amt)+' · '+x.method}))]
  if(o.issued)list.push({at:o.issued,text:'Invoice issued'})
  if(o.ordered)list.push({at:o.ordered,text:o.invoice.service==='goods'?'Order placed':'Supplier order confirmed'})
@@ -190,7 +206,7 @@ function orderView(o){
  <div class="card pad between wrap orderHero">${wave}<div class="row">${avatar(q.name,o.id)}<div class="grow"><h2>${e(q.name)}</h2><small>${e(q.phone)} · ${service(q)}</small></div></div><div class="actions">${pill(...status(o))}${nextBtn(o)}</div></div>
  <div class="split"><div class="stack">${panel(counts('Products',totalQty(o)),itemRows(q),btn('edit:'+o.id,o.invoice?'Edit invoice':'Edit quote','Pencil','link'))}
  ${panel('Warehouse & shipping',o.existing?`<p class="small gap">Existing parcel history, photos and receipts are available under this invoice.</p>${btn('manage:'+o.id,'Open shipment history','Truck','btn gap')}`:`<div class="small gap">${received(o)} of ${totalQty(o)} items received</div><div class="track"><div style="width:${received(o)/totalQty(o)*100}%"></div></div>${o.parcels.map(p=>parcelBlock(o,p)).join('')||empty('No warehouse receipts yet','Warehouse')}`,remaining(o)&&o.ordered?btn('receive:'+o.id,'Receive items','Plus','link'):'')}
- ${panel('Activity history',history(o))}</div>
+ ${panel('Activity history',activityHistory(o))}</div>
  <div class="stack">${panel('Documents',[...(o.raw?[['Quote',ref(o),o.created]]:[]),...(o.invoice?[['Invoice',inv(o),o.issued]]:[])].map(([name,id,at])=>btn('doc:'+o.id+':'+name,`${ico('FileText',name==='Quote'?'honey':'mint')}<div class="grow"><b>${name} · ${id}</b><small>${dt(at)}</small></div>${I('ChevronRight')}`,'','line tap')).join(''))}
  ${panel('Payments',`${details([[o.invoice?'Invoice':'Quoted amount',money(price(q).total)],['Storage fees',money(storage(o))],['Payments','− '+money(paid(o))],[bal<0?'Credit':'Outstanding',money(Math.abs(bal)),'total']])}${o.payments.map((p,i)=>`<div class="line">${ico('Check','mint')}<span class="grow">${e(p.method)}<small>${dt(p.at)}</small></span><b>${money(p.amt)}</b></div>`).join('')}<div class="actions sp gap">${o.invoice&&bal>0?btn('pay:'+o.id,'Record payment','Plus'):''}${o.ordered?btn('buy:'+o.id,'Purchase date','CalendarDays'):''}</div>`)}
  </div></div>`
@@ -221,21 +237,23 @@ function form(title,body,text,fn,wide=false,extra=''){
 const rateFields=r=>`<div class="fields">${num('N$ per CNY','fx',r.fx,.0001,.0001)}${num('Standard · CNY/kg','normal',r.normal)}${num('Battery · CNY/kg','battery',r.battery)}${num('SA to Namibia · N$/kg','nam',r.nam)}${num('Admin fee (%)','admin',r.admin)}${sel('Payment fees','fee',r.fee,[['freight','3% freight'],['both','3% freight + 2% goods']])}</div>`
 const readRates=v=>({fx:+v.fx,normal:+v.normal,battery:+v.battery,nam:+v.nam,admin:+v.admin,fee:v.fee})
 function editor(o=null,fromCalc=null){
- if(o&&doc(o).compatible===false){
-  location.href=o.invoice?'/?classic=1&edit_invoice='+o.original.id+'#invoices':'/?classic=1&quote='+encodeURIComponent(o.raw.id)+'#saved';return
- }
+ if(o?.invoice&&!o.invoice.compatible)return editRecordedInvoice(o)
  const old=o?doc(o):null, q=copy(old||fromCalc||{name:'',phone:'',service:'goods',rates:db.rates,items:[unit()]})
  delete q.recorded
  const locked=!!o?.parcels.length,types=[['unit','Per unit'],['line','Whole line']]
+ const review=o&&!o.invoice&&!old.compatible
  const f=form(!o?'New quote':(o.invoice?'Edit invoice ':'Edit quote ')+ref(o||{}),`
+ ${review?'<div class="note honey">Saved total '+money(price(old).total)+'. Check the weights and rates before saving. The calculator will replace the previous breakdown.</div>':''}
  <div class="fields">${field('Customer name','customer',q.name,'text','required list="names" maxlength="70"')}<datalist id="names">${db.orders.map(x=>`<option value="${e(doc(x).name)}"></option>`).join('')}</datalist>${field('Phone','phone',q.phone,'tel','required maxlength="32"') }${sel('Service','service',q.service,[['goods','Goods + Delivery'],['delivery','Delivery Only']],'full')}</div>
  <div class="between"><h2>Items</h2>${btn('additem','Add item','Plus','btn yellow')}</div>
  ${locked?'<p class="small">Received items stay linked to their receipts. You can edit their costs and weights.</p>':''}
- <div id="lines" class="stack tight"></div><details class="formbox"><summary>Rates and fees</summary><div class="sp">${rateFields(q.rates)}</div></details><div id="costs"></div>`,o?'Save changes':'Save quote',v=>{
+ ${!o?.invoice?'<details id="importImage" class="formbox"><summary>Import a product screenshot</summary><label>Choose an image to extract item details<input type="file" id="importFile" accept="image/png,image/jpeg,image/webp"></label><small role="status" id="importNote"></small></details>':''}
+ <div id="lines" class="stack tight"></div><details class="formbox"><summary>Rates and fees</summary><div class="sp">${rateFields(q.rates)}</div></details><div id="costs"></div>${review?'<label class="row"><input type="checkbox" name="confirmPrice">I approve the change to the saved total.</label>':''}`,o?'Save changes':'Save quote',v=>{
   read()
   if(!q.name||!q.phone||q.items.some(i=>!i.name))return fail('Enter the customer, phone and item names.')
   if(!price(q).total)return fail('Check the rates and amounts.')
   if(o){
+   if(review&&price(q).total!==price(old).total&&!f.elements.confirmPrice.checked)return fail('Review the new total and confirm the change.')
    if(q.items.some((i,k)=>positions[k]>=0&&i.qty<received(o,positions[k])))return fail('Quantity cannot be less than the amount received.')
    if(o.invoice){
     if((o.payments.length||locked||o.existing)&&price(q).total!==price(o.invoice).total)return fail('A payment or shipment is already linked. Preserve the issued total.')
@@ -250,7 +268,7 @@ function editor(o=null,fromCalc=null){
  function read(){
   const v=Object.fromEntries(new FormData(f))
   q.name=v.customer.trim();q.phone=v.phone.trim();q.service=v.service;q.rates=readRates(v);if(q.service==='delivery')q.rates.fee='freight'
-  q.items=q.items.map((it,k)=>({name:v['name'+k].trim(),qty:+v['qty'+k],price:+v['price'+k],weight:+v['weight'+k],priceType:v['priceType'+k],weightType:v['weightType'+k],cargo:v['cargo'+k]}))
+  q.items=q.items.map((it,k)=>({source:it.source,name:v['name'+k].trim(),qty:+v['qty'+k],price:+v['price'+k],weight:+v['weight'+k],priceType:v['priceType'+k],weightType:v['weightType'+k],cargo:v['cargo'+k]}))
   return q
  }
  function calc(){
@@ -269,6 +287,13 @@ function editor(o=null,fromCalc=null){
   calc()
  }
  let positions=q.items.map((_,k)=>k)
+ const upload=f.querySelector('#importFile')
+ if(upload)upload.onchange=()=>extractItem(upload,item=>{
+  read()
+  if(q.items.length===1&&!q.items[0].name&&!q.items[0].weight&&!q.items[0].price)q.items[0]=item
+  else{q.items.unshift(item);positions.unshift(-1)}
+  lines()
+ })
  f.oninput=ev=>{
   if(ev.target.name==='customer'&&!o){
    const x=db.orders.find(x=>doc(x).name===ev.target.value)
@@ -288,17 +313,10 @@ function editor(o=null,fromCalc=null){
 
  lines()
 }
-function documentView(o,kind){
- if(kind==='Invoice'){location.href='/?classic=1&invoice='+o.original.id+'#invoices';return}
- const invoice=kind==='Invoice',q=invoice?o.invoice:o.q
- show(kind+' · '+(invoice?inv(o):ref(o)),`<div class="pad stack"><div class="between wrap">${brand}${pill(invoice?balance(o)<=0?'Paid':'Payment due':'Quote',invoice?'mint':'honey')}</div>
- <div><h2>${kind} · ${invoice?inv(o):ref(o)}</h2><small>${date(invoice?o.issued:o.created,true)} · ${service(q)}</small></div>
- <div><b>${e(q.name)}</b><small>${e(q.phone)}</small></div><div>${itemRows(q)}</div>${amountRows(q)}
- ${invoice?details([['Storage',money(storage(o))],['Paid',money(paid(o))],['Balance',money(balance(o)),'total']]):''}
- <small>${e(o.raw?.disclaimer||'MIV Shipping')}</small><div class="actions">${btn('print','Print / PDF','Printer')}${btn('go:order/'+o.id,'Open order','ClipboardList')}${invoice||!o.invoice?btn('edit:'+o.id,'Edit '+kind.toLowerCase(),'Pencil'):''}${!o.invoice?btn('issue:'+o.id,'Issue invoice','','btn yellow'):''}</div></div>`)
-}
 function transact(a,o,k){
- if(a==='issue'&&o.q.compatible===false){location.href='/?classic=1&quote='+encodeURIComponent(o.raw.id)+'#saved';return}
+ if(a==='issue'&&!o.q.compatible&&!savedQuotePayload(o)){
+  show('Review quote','<div class="pad stack"><p>This quote needs its original weight or charges before issuing. Check the calculator against the saved total of '+money(price(o.q).total)+'.</p>'+btn('edit:'+o.id,'Review quote','Pencil','btn yellow')+'</div>');return
+ }
  if(a==='issue'&&!o.invoice)form('Issue invoice',`<div><h2>${e(o.q.name)}</h2><small>${ref(o)} · ${service(o.q)}</small></div>${amountRows(o.q)}${field('Invoice date','at',stamp().slice(0,10),'date','required max="'+stamp().slice(0,10)+'"')}<p class="small">The original quote will stay in Documents.</p>`,'Issue invoice',v=>{
   save('Invoice issued','order/'+o.id,()=>issueInvoice(o,v.at))
  })
@@ -473,7 +491,7 @@ function exception(o,p){
 }
 function more(){
  const tools=[['budget','Wallet','Budget','Monthly targets and spending'],['customers','Users','Customers','Contact details and orders'],['calculator','Calculator','Shipping calculator','Estimate delivery costs'],['finance','Banknote','Income and expenses','Payments and costs'],['reports','ChartColumnIncreasing','Reports and profitability','Monthly cash flow and margins'],['settings:exchange','ArrowRightLeft','Exchange rates','Convert CNY to N$'],['settings:rates','Plane','Shipping rates','Freight and handling fees'],['settings:storage','Warehouse','Storage settings','Free days and daily charges'],['settings:account','CircleUserRound','Account settings','Name and collection city']]
- return `<div class="tools">${tools.map(([to,i,t,h],k)=>btn(to.includes(':')?to:'go:'+to,ico(i,palette[k%4])+`<span class="grow"><b>${t}</b><small>${h}</small></span>`+I('ChevronRight'),'','tool row tile'+(k%4))).join('')}</div><div class="card pad actions"><a href="/?classic=1#settings" class="btn">Bank and document settings</a><a href="/?classic=1#orders" class="btn">Payment records</a><a href="/?classic=1#quote" class="btn">Import items</a><a class="btn" href="/shipments.php">Shipment history</a><a class="btn" href="/tracking" target="_blank" rel="noopener">Customer tracking</a><form action="/logout.php" method="post"><input type="hidden" name="csrf" value="${e(token)}"><button class="btn">Sign out</button></form></div>`
+ return `<div class="tools">${tools.map(([to,i,t,h],k)=>btn(to.includes(':')?to:'go:'+to,ico(i,palette[k%4])+`<span class="grow"><b>${t}</b><small>${h}</small></span>`+I('ChevronRight'),'','tool row tile'+(k%4))).join('')}</div><div class="card pad actions">${btn('bankSettings','Banking details')}${btn('quoteSettings','Quote settings')}<a href="/?classic=1#orders" class="btn">Payment records</a>${btn('import','Import items')}<a class="btn" href="/shipments.php">Shipment history</a><a class="btn" href="/tracking" target="_blank" rel="noopener">Customer tracking</a><form action="/logout.php" method="post"><input type="hidden" name="csrf" value="${e(token)}"><button class="btn">Sign out</button></form></div>`
 }
 function customerList(){
  const grouped=new Map()
@@ -526,10 +544,20 @@ function click(a){
  switch(op){
  case 'go':nav(id);break
  case 'close':sheet.close();break
+ case 'import':editor();$('#importImage').open=true;$('#importImage').scrollIntoView({block:'center'});break
+ case 'bankSettings':bankSettings();break
+ case 'quoteSettings':quoteSettings();break
  case 'new':editor(null,o?{...copy(doc(o)),rates:copy(db.rates),items:[unit()]}:null);break
  case 'edit':editor(o);break
  case 'issue':case 'pay':case 'buy':transact(op,o,k);break
  case 'doc':documentView(o,k);break
+ case 'docInvoice':documentView(o,'Invoice');break
+ case 'pdf':case 'share':exportDocument(o,k,op==='share');break
+ case 'rename':{
+  const customer=$('#entry [name=customer]').value.trim()
+  if(!customer)return fail('Enter a billing name.')
+  save('Billing name saved','order/'+o.id,()=>request('/api.php',{action:'invoice_rename',invoice_id:o.original.id,revision:o.original.revision||0,request_id:crypto.randomUUID(),customer}));break
+ }
  case 'print':window.print();break
  case 'track':trackingLookup(o);break
  case 'manage':location.href='/shipments.php?id='+o.original.id;break

@@ -1,8 +1,8 @@
 """Deploy the tested standalone MIV tracking delta, not the portal app."""
 import ftplib,hashlib,io,json,os,pathlib,ssl,subprocess,tempfile,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BASE="268acc4b40ac2b5dcd659a42450a4a89da9e15ed"
-FILES=("assets/css/studio.css","assets/css/studio-shell.css","assets/js/studio.js",
+BASE="a08ed0bfe0a41097c8cc0c88d833d42110505dd5"
+FILES=("assets/js/studio-pdf-4.2.1.js","assets/css/studio.css","assets/css/studio-shell.css","assets/js/studio.js",
        "studio-state.php","studio.php","planner-state.php","shipments.php","track.php","index.php","planner.php")
 DEPENDENCIES=("api.php","tracking-store.php","assets/js/miv-shipping.js","assets/css/miv-shipping.css")
 PREFIX="standalone/miv/"
@@ -24,6 +24,8 @@ def main():
     reviewed=os.environ["MIV_TRACKING_OWNER_APPROVED_COMMIT"]
     subprocess.run(["git","diff","--exit-code",reviewed,"HEAD","--","standalone/miv-bundle.json","scripts/build-miv-tracking.py","standalone/miv-tracking","scripts/deploy-miv-studio.py","standalone/miv-studio","tests/miv-studio.cjs"],check=True)
     wanted={p:(ROOT/PREFIX/p).read_bytes() for p in FILES}
+    if digest(wanted["assets/js/studio-pdf-4.2.1.js"])!="e6551fcdc32f09d6853b2c5126d18d01d9447e0da618a41a11ebeee0f6c20d54":
+        raise RuntimeError("Unexpected PDF library")
     with tempfile.TemporaryDirectory() as td:
         tmp=pathlib.Path(td)
         baseline=json.loads(subprocess.check_output(["git","show",BASE+":standalone/miv-bundle.json"]))
@@ -31,10 +33,11 @@ def main():
             if p.startswith(PREFIX):
                 q=tmp/p;q.parent.mkdir(parents=True,exist_ok=True);q.write_text(c,encoding="utf-8")
         overlay="standalone/miv-tracking/"
-        names=subprocess.check_output(["git","ls-tree","-r","--name-only",BASE,overlay]).decode().splitlines()
+        names=subprocess.check_output(["git","ls-tree","-r","--name-only",BASE,overlay,"standalone/miv-studio/"]).decode().splitlines()
         for p in names+["scripts/build-miv-tracking.py"]:
             q=tmp/p;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(subprocess.check_output(["git","show",BASE+":"+p]))
         subprocess.run(["python3",str(tmp/"scripts/build-miv-tracking.py")],check=True)
+        subprocess.run(["node",str(tmp/"standalone/miv-studio/build.cjs")],check=True)
         old={p:((tmp/PREFIX/p).read_bytes() if (tmp/PREFIX/p).is_file() else None) for p in FILES+DEPENDENCIES}
     manifest={p:digest(wanted[p]) for p in FILES}
     fingerprint=digest(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode())
