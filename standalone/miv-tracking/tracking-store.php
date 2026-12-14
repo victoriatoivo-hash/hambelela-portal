@@ -126,22 +126,57 @@ function mt_dispatch_state(array $i,array $summary): array{
  return ['revision'=>$revision,'sent'=>$sent,'unknown'=>$unknown,'pending'=>$unknown||$summary['review']?null:$summary['qty']-array_sum($sent)];
 }
 
-// Called inside mt_save's single write transaction. A bad time, receipt or
-// quantity must roll back every change, including a new follow-up parcel.
-function mt_prepare_dispatch(array $i,array $t,array $in): array{
- $id=$i['id'];
- if(!mt_paid($i,$t)||!mt_order_started($id))throw new InvalidArgumentException('Confirm payment and record Order placed first.');
- $day=mt_date($in['day']??'');
- if(!mt_clock($day,$in['clock']??null))throw new InvalidArgumentException('Choose the actual shipping time.');
+// The same snapshot protects the arrival checklist, plans and dispatches.
+// An estimate reserves confirmed units only and never creates depot receipts.
+function mt_checked_items(array $i,array $t,array $in,bool $historical=false): array{
+ if(!mt_paid($i,$t)||!mt_order_started($i['id']))throw new InvalidArgumentException('Confirm payment and record Order placed first.');
  $s=mt_receiving_summary($i);$state=mt_dispatch_state($i,$s);
- if(($in['revision']??null)!==$state['revision'])throw new InvalidArgumentException('Parcel or receipts changed. Reload before shipping.');
- if($s['review']||$state['unknown'])throw new InvalidArgumentException('Review the earlier parcel contents and receipts before shipping more items.');
+ if(($in['revision']??null)!==$state['revision'])throw new InvalidArgumentException('Parcel or receipts changed. Reload before saving.');
+ if($s['review']||(!$historical&&$state['unknown']))throw new InvalidArgumentException('Review the earlier parcel contents and receipts first.');
+ return [$s,$state];
+}
+function mt_prepare_plan(array $i,array $t,array $in): array{
+ [$summary,$state]=mt_checked_items($i,$t,$in);
+ $day=mt_date($in['ship_on']??'',true);
+ if(!$state['pending'])throw new InvalidArgumentException('There are no items left to ship.');
+ $first=mt_first_order($i['id']);
+ if($first&&$day<$first)throw new InvalidArgumentException('Expected shipping cannot precede the order date.');
+ $parcel=$in['parcel_id']??'';
+ if($parcel==='new')$parcel=mt_new_parcel($i['id'],true);
+ $p=mt_row('SELECT * FROM miv_tracking_parcels WHERE id=? AND invoice_id=?',[$parcel,$i['id']]);
+ if(!$p||!in_array($p['stage'],['paid','ordered','scheduled'],true))throw new InvalidArgumentException('Choose a parcel that has not shipped.');
+ $selection=$in['allocation']??[];
+ if(!is_array($selection))throw new InvalidArgumentException('Check the selected items.');
+ if(!$selection&&mt_allocations((int)$parcel))throw new InvalidArgumentException('Select contents or use Edit dates to keep this parcel as it is.');
+ if(!$selection&&$summary['received']===$summary['qty'])throw new InvalidArgumentException('Choose the items planned for this parcel.');
+ if($selection){
+  mt_save_receiving($i,$t,['action'=>'allocate_items','parcel_id'=>$parcel,'version'=>$p['version'],'allocation'=>$selection]);
+  if(!mt_allocations((int)$parcel))throw new InvalidArgumentException('Select at least one unit.');
+  $p['version']++;
+ }
+ $note=mt_text($in['note']??'')?:'Expected shipping date set for '.$day.'.';
+ return ['action'=>'update','kind'=>'eta','day'=>date('Y-m-d'),'ship_on'=>$day,'parcel_id'=>$parcel,'version'=>$p['version'],'note'=>$note];
+}
+
+// Receipt changes and the actual contents are saved in the same transaction.
+// Confirming a previous arrival must leave the original stages and dates intact.
+function mt_prepare_dispatch(array $i,array $t,array $in): ?array{
+ $id=$i['id'];$history=$in['action']==='confirm_contents';
+ [$s,$state]=mt_checked_items($i,$t,$in,$history);
  $selection=$in['allocation']??null;
  if(!is_array($selection)||!$selection)throw new InvalidArgumentException('Select at least one item that shipped.');
  $parcel=$in['parcel_id']??'';
- if($parcel==='new')$parcel=mt_new_parcel($id,true);
+ if(!$history&&$parcel==='new')$parcel=mt_new_parcel($id,true);
  $p=mt_row('SELECT * FROM miv_tracking_parcels WHERE id=? AND invoice_id=?',[$parcel,$id]);
- if(!$p||!in_array($p['stage'],['paid','ordered','scheduled'],true))throw new InvalidArgumentException('Choose an unshipped parcel.');
+ if(!$p)throw new InvalidArgumentException('Parcel not found.');
+ if($history){
+  $day=mt_milestone_dates($p)['shipped']??null;
+  if(!$day)throw new InvalidArgumentException('Add the actual shipping date under Contents & history first.');
+ }else{
+  if(!in_array($p['stage'],['paid','ordered','scheduled'],true))throw new InvalidArgumentException('Choose an unshipped parcel.');
+  $day=mt_date($in['day']??'');
+  if(!mt_clock($day,$in['clock']??null))throw new InvalidArgumentException('Choose the actual shipping time.');
+ }
  $own=array_column(mt_allocations((int)$parcel),'qty','line_key');
  $units=0;
  foreach($selection as $key=>$raw){
@@ -156,6 +191,11 @@ function mt_prepare_dispatch(array $i,array $t,array $in): array{
    mt_save_receiving($i,$t,['action'=>'receive_item','line_key'=>$key,'quantity'=>$missing,'received_before'=>$line['received'],'received_on'=>$received]);
   }
   $units+=$n;
+ }
+ if($history){
+  mt_save_receiving($i,$t,['action'=>'historical_allocate','parcel_id'=>$parcel,'version'=>$p['version'],'allocation'=>$selection,
+   'verified'=>$in['verified']??'','note'=>$in['note']??'']);
+  return null;
  }
  mt_save_receiving($i,$t,['action'=>'allocate_items','parcel_id'=>$parcel,'version'=>$p['version'],'allocation'=>$selection]);
  $note=mt_text($in['note']??'');
@@ -187,7 +227,8 @@ function mt_save(int $id,int $owner,array $in,array $images=[]): void{
  if($a==='amend_history'){mt_amend_history($i,$t,$in);return;}
  if(in_array($a,['receive_item','reverse_item','allocate_items','amend_receipt_date','historical_allocate'],true)){mt_save_receiving($i,$t,$in);return;}
  if($a==='parcel'){mt_new_parcel($id,mt_paid($i,$t),mt_text($in['label']??'',100));return;}
- if($a==='dispatch'){$in=mt_prepare_dispatch($i,$t,$in);$a='update';}
+ if($a==='plan_dispatch'){$in=mt_prepare_plan($i,$t,$in);$a='update';}
+ if($a==='dispatch'||$a==='confirm_contents'){$in=mt_prepare_dispatch($i,$t,$in);if($in===null)return;$a='update';}
  if($a!=='update'||!mt_paid($i,$t))throw new InvalidArgumentException('Confirm full invoice payment before updating shipments.');
  $p=mt_row('SELECT * FROM miv_tracking_parcels WHERE id=? AND invoice_id=?',[(int)($in['parcel_id']??0),$id]);
  if(!$p||(string)($in['version']??'')!==(string)$p['version'])throw new InvalidArgumentException('Parcel changed. Reload before saving.');
@@ -505,7 +546,7 @@ function mt_customer_timeline(array $i,array $t,bool $private): void{
    }
    $events[]=$event;
   }
-  if($has||isset($dates['ordered'])||$p['stage']==='scheduled')$active[]=[$p,$name];
+  if($has||isset($dates['ordered'])||$p['stage']==='scheduled'||($p['stage']==='paid'&&$p['ship_on']))$active[]=[$p,$name];
  }
  usort($events,fn($a,$b)=>[$b['day'],$b['rank'],$b['id']]<=>[$a['day'],$a['rank'],$a['id']]);
  $headline=$events?$events[0]['title']:'No shipment updates yet';
@@ -519,7 +560,7 @@ function mt_customer_timeline(array $i,array $t,bool $private): void{
  foreach($active as [$p,$name]){
   $pos=array_search($p['stage'],array_keys(mt_stages()),true);
   $eta=null;$label='';
-  if($pos>=2&&$pos<4&&$p['ship_on']){$eta=$p['ship_on'];$label='Expected dispatch';}
+  if($pos>=1&&$pos<4&&$p['ship_on']){$eta=$p['ship_on'];$label='Expected dispatch';}
   elseif($pos>=4&&$pos<6&&$p['eta_sa']){$eta=$p['eta_sa'];$label='Estimated arrival in South Africa';}
   elseif($pos>=6&&$pos<13&&$p['eta_na']){$eta=$p['eta_na'];$label='Estimated arrival in Namibia';}
   if($eta)echo '<div class="mt-customer-eta"><small>'.h(($name?$name.' · ':'').$label).'</small><strong>'.h(mt_display($eta)).'</strong><small>Estimated date · subject to change</small></div>';

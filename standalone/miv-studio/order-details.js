@@ -92,6 +92,12 @@ function orderProducts(o){
   if(o.existing&&l&&l.name===i.name&&l.qty===i.qty){
    if(o.receiving.dispatch?.pending!=null)sent=o.receiving.dispatch.sent[l.key]||0
    if(l.received||l.allocated)notes.push(l.received+' received · '+l.allocated+' assigned')
+   for(const r of o.routes){
+    const content=r.contents.find(x=>x.key===l.key)
+    if(!content)continue
+    const status=expectedShip(r)||(canPack(r)?'Not yet shipped':routeStatus(r))
+    notes.push(e(r.label)+(l.qty>1?' ('+content.qty+')':'')+' · '+e(status)+(r.times[r.stage]&&!canPack(r)?' · '+dt(eventTime(r.times[r.stage])):''))
+   }
    for(const r of l.receipts)notes.push(date(r.day)+' · '+r.qty+' received'+(r.note?' · '+e(r.note):''))
   }else if(o.parcels.length){
    notes.push(received(o,k)+' of '+i.qty+' received')
@@ -100,7 +106,7 @@ function orderProducts(o){
   return `<div class="line">${ico('Package','honey')}<div class="grow"><b>${e(i.qty)} × ${e(i.name)}</b>
    ${specs.length?'<small>'+(x.quoted?'Quoted · ':'')+specs.join(' · ')+'</small>':''}
    ${notes.map(t=>'<small>'+t+'</small>').join('')}
-   ${sent==null?'':pill(sent===i.qty?'Shipped':(sent?sent+' shipped · ':'')+(i.qty-sent)+' not yet shipped',sent===i.qty?'mint':'honey')}</div>${Number.isInteger(charge)?'<b>'+money(charge)+'</b>':''}</div>`
+   ${sent==null||o.existing&&sent===i.qty?'':pill(sent===i.qty?'Shipped':(sent?sent+' shipped · ':'')+(i.qty-sent)+' not yet shipped',sent===i.qty?'mint':'honey')}</div>${Number.isInteger(charge)?'<b>'+money(charge)+'</b>':''}</div>`
  }).join('')
  return lines||empty('No item breakdown on this record','Package')
 }

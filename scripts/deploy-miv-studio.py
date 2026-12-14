@@ -1,7 +1,7 @@
 """Deploy the tested standalone MIV tracking delta, not the portal app."""
 import ftplib,hashlib,io,json,os,pathlib,ssl,subprocess,tempfile,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BASE="628058c2e91a6877ae748b389bd05bd9d2c999a8"
+BASE="d03b5a9ed0019dedad9ba4b67ad1354173f58874"
 FILES=("tracking-store.php","assets/js/studio-pdf-4.2.1.js","assets/css/studio.css","assets/css/studio-shell.css","assets/js/studio.js",
        "studio-state.php","studio.php","planner-state.php","shipments.php","track.php","index.php","planner.php")
 DEPENDENCIES=("api.php","assets/js/miv-shipping.js","assets/css/miv-shipping.css")

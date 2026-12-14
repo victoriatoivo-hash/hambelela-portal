@@ -12,8 +12,8 @@ function parcelLocations(o){
  if(!o.invoice)return []
  if(o.existing&&o.routes.length)return o.routes.map(r=>{
   const s=r.stage
-  const zone=s==='completed'?'done':['arrived_sa','collected_sa'].includes(s)?'sa':['shipped','transit_sa','transit_na'].includes(s)?'transit':legacyStage(r)>=9?'na':s==='scheduled'||o.receivedCount&&s==='ordered'?'china':'waiting'
-  return {zone,o,r,label:r.label,at:eventTime(r.times[s]),status:db.milestones[s],ready:s==='ready'}
+  const zone=s==='completed'?'done':['arrived_sa','collected_sa'].includes(s)?'sa':['shipped','transit_sa','transit_na'].includes(s)?'transit':legacyStage(r)>=9?'na':r.contents.length||s==='scheduled'&&o.receivedCount||o.receivedCount&&s==='ordered'?'china':'waiting'
+  return {zone,o,r,label:r.label,at:eventTime(r.times[s]),status:routeStatus(r),ready:s==='ready'}
  })
  const rows=o.parcels.map(p=>{
   const s=stage(p),zone=s===7?'done':s>=4?'na':s===2?'sa':s>=1?'transit':'china'
@@ -25,7 +25,7 @@ function parcelLocations(o){
 }
 const shipmentRows=()=>db.orders.flatMap(parcelLocations)
 const customerSearch=o=>match(o)||[contact(o).name,contact(o).phone,contact(o).address,...o.routes.map(r=>r.label),...o.parcels.map(p=>p.batch)].join(' ').toLowerCase().includes(term.toLowerCase())
-const shipmentViews=[['all','All shipments'],['tracked','Tracked'],['active','Open orders'],['batches','Shipment batches'],['waiting','Awaiting confirmation'],['china','China'],['transit','In transit'],['sa','South Africa'],['na','Namibia'],['ready','Ready for collection'],['done','Completed']]
+const shipmentViews=[['all','All shipments'],['tracked','Tracked'],['active','Open orders'],['pending','Not yet shipped'],['batches','Shipment batches'],['waiting','Awaiting confirmation'],['china','China'],['transit','In transit'],['sa','South Africa'],['na','Namibia'],['ready','Ready for collection'],['done','Completed']]
 const trackedRow=x=>!!(x.r||x.p||x.o.ordered)
 const orderCount=rows=>new Set(rows.map(x=>x.o.original.id)).size
 function shipmentList(){
@@ -36,6 +36,10 @@ function shipmentList(){
   if(query&&!customerSearch(x.o)&&!x.status.toLowerCase().includes(query))return false
   if(group==='all')return true
   if(group==='tracked')return trackedRow(x)
+  if(group==='pending'){
+   if(x.r)return canPack(x.r)||partial(x.o)&&x.r===x.o.routes[0]&&!x.o.routes.some(canPack)
+   return x.p?stage(x.p)<1:!!x.o.ordered
+  }
   if(group==='active')return x.zone!=='done'||partial(x.o)&&x.o.routes.every(r=>r.stage==='completed')&&x.r===x.o.routes[0]
   return group==='ready'?x.ready:x.zone===group
  })
@@ -44,11 +48,12 @@ function shipmentList(){
  rows.sort((a,b)=>rank(a)-rank(b)||(b.at||'').localeCompare(a.at||''))
  const cards=rows.map(x=>{
   const {o,p,r,zone}=x,c=contact(o),n=zone==='china'?0:zone==='sa'?1:zone==='na'||zone==='done'?3:2
+  const preview=r?.contents.length?'<small>'+r.contents.map(x=>x.qty+' × '+e(x.name)).join(', ')+'</small>':orderPreview(o)
   return `<section class="card pad shipCard">
   <div class="between wrap"><span class="eyebrow">${I('MapPin')} ${zones[zone]}</span>${pill(r?.delay?'Delayed':x.status,r?.delay?'rose':['na','done'].includes(zone)?'mint':zone==='waiting'?'soft':'honey')}</div>
-  ${btn('go:'+shipmentLink(o),avatar(c.name,o.id)+'<div class="grow"><h2>'+e(c.name)+'</h2><small>'+inv(o)+' · '+ref(o)+'</small>'+orderPreview(o)+'</div>'+I('ChevronRight'),'','row block rowBtn')}
+  ${btn('go:'+shipmentLink(o),avatar(c.name,o.id)+'<div class="grow"><h2>'+e(c.name)+'</h2><small>'+inv(o)+' · '+ref(o)+'</small>'+preview+'</div>'+I('ChevronRight'),'','row block rowBtn')}
   ${partial(o)?'<small>'+o.receiving.dispatch.pending+' not yet shipped · '+pendingLines(o).map(l=>e(l.name)).join(', ')+'</small>':''}
-  <div class="shipBand tile${n}">${wave}${ico(p?.batch?'Plane':'Package')}<div class="grow"><b>${e(x.label)}${p?.batch?' · '+e(p.batch):''}</b><small>${x.at?dt(x.at):e(x.status)}</small></div></div>
+  <div class="shipBand tile${n}">${wave}${ico(p?.batch?'Plane':'Package')}<div class="grow"><b>${e(x.label)}${p?.batch?' · '+e(p.batch):''}</b><small>${r&&expectedShip(r)?expectedShip(r):x.at?dt(x.at):e(x.status)}</small></div></div>
   <div class="between wrap">${link('go:order/'+o.id,'Open order')}${btn('go:'+shipmentLink(o),zone==='done'?'View history':'Manage shipment','','btn dark')}</div></section>`
  }).join('')
  // A batch without assigned parcels has no customer card yet.
@@ -117,14 +122,18 @@ function shipmentDetail(){
 }
 function trackedParcel(o,r){
  const id=o.id+':'+r.id,seq=Object.keys(db.milestones),pos=legacyStage(r)
- const rows=seq.slice(2).filter((s,k)=>r.times[s]||k+2===pos+1)
- return `<section class="card pad stack"><div class="between wrap"><h2>${e(r.label)}</h2>${pill(db.milestones[r.stage],'mint')}</div>
+ const planned=canPack(r)&&r.ship_on&&o.routes.some(x=>x.stage!=='paid')
+ const rows=seq.slice(2).filter((s,k)=>r.times[s]||!planned&&k+2===pos+1)
+ return `<section class="card pad stack"><div class="between wrap"><h2>${e(r.label)}</h2>${pill(routeStatus(r),canPack(r)?'honey':'mint')}</div>
  <div class="airstrip tile2">${wave}${stageRoute(pos>=9?4:pos>=8?3:pos>=6?2:pos>=4?1:0)}</div>
  ${parcelDetails(o,r)}
+ ${canPack(r)&&o.receiving?.dispatch?.pending&&o.routes.some(x=>x.stage!=='paid')?`<div class="note honey between wrap"><b>${expectedShip(r)||'No expected shipping date'}</b>${btn('plan:'+id,r.ship_on?'Edit plan':'Plan shipment','CalendarDays','link')}</div>`:''}
  ${r.delay?'<div class="note orange">'+e(r.delay)+'</div>':''}
  <div class="between wrap"><div><small>South Africa ETA</small>${date(r.eta_sa)}</div><div><small>Namibia ETA</small>${date(r.eta_na)}</div>${btn('eta:'+id,'Edit dates','Pencil','link')}</div>
- ${pos<seq.length-1?btn('milestone:'+id,'Update shipment','Plus','btn yellow'):''}
- <div class="timeline">${rows.map(s=>{
+ <div class="actions">${planned?btn('milestone:'+id+':shipped','Mark shipped','PackageCheck','btn yellow'):pos<seq.length-1?btn('milestone:'+id,'Update shipment','Plus','btn yellow'):''}
+ ${!planned&&canPack(r)&&o.routes.filter(canPack).length>1&&o.receiving?.dispatch?.pending&&o.routes.some(x=>x.stage!=='paid')?btn('milestone:'+id+':shipped','Mark shipped','PackageCheck'):''}
+ ${['shipped','transit_sa'].includes(r.stage)?btn('milestone:'+id+':arrived_sa','Arrived in South Africa','MapPin'):''}</div>
+ <div class="timeline" ${rows.length?'':'hidden'}>${rows.map(s=>{
   const at=eventTime(r.times[s])
   return `<div class="event ${at?'done':'now'}"><span class="pin">${I(at?'Check':'Clock')}</span><div class="between"><div class="grow"><b>${e(db.milestones[s])}</b><small>${at?dt(at):'Next step'}</small></div>${btn((at?'correct:':'milestone:')+id+':'+s,at?'Edit':'Record',at?'Pencil':'Plus','link')}</div></div>`
  }).join('')}</div>
@@ -185,7 +194,7 @@ function shippingAction(op,o,k,s){
  const commit=data=>save('Shipment saved','',()=>postShipment(o,data))
  const update=data=>commit({action:'update',parcel_id:r.id,version:r.version,...data})
  const note=field('Update note','note','','text','maxlength="300"')
- const expected=()=>field('Expected departure','ship_on',r.ship_on,'date','')+field('South Africa ETA','eta_sa',r.eta_sa,'date','')+field('Namibia ETA','eta_na',r.eta_na,'date','')
+ const expected=()=>(canPack(r)?field('Expected shipping date','ship_on',r.ship_on,'date',''):'')+field('South Africa ETA','eta_sa',r.eta_sa,'date','')+field('Namibia ETA','eta_na',r.eta_na,'date','')
  switch(op){
  case 'when':{
   const el=$('#entry [name=at]'),t=stamp(k==='yesterday'?-1:0)
@@ -193,6 +202,7 @@ function shippingAction(op,o,k,s){
   el.dispatchEvent(new Event('input',{bubbles:true}));el.focus();break
  }
  case 'copyTrack':show('Customer tracking',`<div class="pad stack"><textarea rows="4" readonly>Track your parcel at ${location.origin}/tracking with invoice number ${inv(o)}.</textarea>${btn('copy','Copy tracking details','Copy','btn yellow')}</div>`);break
+ case 'contents':case 'plan':parcelItemForm(o,r,op==='contents',commit);break
  case 'contact':editContact(o);break
  case 'tools':receivingTools(o,k);break
  case 'verify':{
@@ -227,8 +237,8 @@ function shippingAction(op,o,k,s){
    (picker?'<fieldset id="dispatch">'+dispatchPicker(o,r)+'</fieldset>':'')+note+'<small>Add a note if you skipped a step or want to explain a delay.</small>'}`,'Save update',v=>{
     const day=v.at.slice(0,10),clock=v.at.slice(11)
     if(edit)commit({action:'correct_time',parcel_id:r.id,version:r.version,milestone_key:s,day,clock,reason:v.reason})
-    else if(picker&&v.stage==='shipped')sendItems(day,clock,v.note)
-    else update({stage:v.stage,day,clock,note:v.note,...(v.stage==='scheduled'?{ship_on:v.ship_on}:{})})
+    else if(picker&&v.stage==='shipped')sendItems({action:'dispatch',day,clock,note:v.note})
+    else update({stage:v.stage,day,clock,note:v.note||((v.stage==='arrived_sa'&&r.stage==='shipped')?'Arrival confirmed without a separate transit update.':''),...(v.stage==='scheduled'?{ship_on:v.ship_on}:{})})
   })
   if(picker)sendItems=wireDispatch(f,o,r,commit)
   else if(!edit){
