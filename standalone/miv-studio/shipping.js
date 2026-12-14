@@ -36,7 +36,7 @@ function shipmentList(){
   if(query&&!customerSearch(x.o)&&!x.status.toLowerCase().includes(query))return false
   if(group==='all')return true
   if(group==='tracked')return trackedRow(x)
-  if(group==='active')return x.zone!=='done'
+  if(group==='active')return x.zone!=='done'||partial(x.o)&&x.o.routes.every(r=>r.stage==='completed')&&x.r===x.o.routes[0]
   return group==='ready'?x.ready:x.zone===group
  })
  // Keep each parcel visible, but count an invoice with multiple parcels only once.
@@ -47,6 +47,7 @@ function shipmentList(){
   return `<section class="card pad shipCard">
   <div class="between wrap"><span class="eyebrow">${I('MapPin')} ${zones[zone]}</span>${pill(r?.delay?'Delayed':x.status,r?.delay?'rose':['na','done'].includes(zone)?'mint':zone==='waiting'?'soft':'honey')}</div>
   ${btn('go:'+shipmentLink(o),avatar(c.name,o.id)+'<div class="grow"><h2>'+e(c.name)+'</h2><small>'+inv(o)+' · '+ref(o)+'</small>'+orderPreview(o)+'</div>'+I('ChevronRight'),'','row block rowBtn')}
+  ${partial(o)?'<small>'+o.receiving.dispatch.pending+' not yet shipped · '+pendingLines(o).map(l=>e(l.name)).join(', ')+'</small>':''}
   <div class="shipBand tile${n}">${wave}${ico(p?.batch?'Plane':'Package')}<div class="grow"><b>${e(x.label)}${p?.batch?' · '+e(p.batch):''}</b><small>${x.at?dt(x.at):e(x.status)}</small></div></div>
   <div class="between wrap">${link('go:order/'+o.id,'Open order')}${btn('go:'+shipmentLink(o),zone==='done'?'View history':'Manage shipment','','btn dark')}</div></section>`
  }).join('')
@@ -70,7 +71,7 @@ function shipments(){
 }
 function shipmentSummary(o){
  const list=parcelLocations(o)
- return `<div class="stack tight">${list.map(x=>`<div class="line">${ico('MapPin',x.zone==='na'?'mint':'honey')}<div class="grow"><b>${e(x.label)} · ${zones[x.zone]}</b><small>${e(x.status)} ${dt(x.at)}</small>${x.r?parcelDetails(o,x.r):''}</div></div>`).join('')}
+ return dispatchPanel(o)+`<div class="stack tight">${list.map(x=>`<div class="line">${ico('MapPin',x.zone==='na'?'mint':'honey')}<div class="grow"><b>${e(x.label)} · ${zones[x.zone]}</b><small>${e(x.status)} ${dt(x.at)}</small>${x.r?parcelDetails(o,x.r):''}</div></div>`).join('')}
  ${btn('go:'+shipmentLink(o),'Manage shipment','Plane','btn yellow')}</div>`
 }
 function editContact(o){
@@ -98,7 +99,7 @@ function shipmentDetail(){
  else if(!o.confirmed)body=panel('Confirm payment',`<p>Verify the payment to start shipment updates.</p>${btn('verify:'+id,'Review payment','Wallet','btn yellow sp')}`)
  else if(o.existing){
   body=`<div class="card pad stack"><div class="between wrap"><h2>China warehouse</h2>${btn('tools:'+id+':receiving','Receipts & photos','Warehouse','link')}</div><small>${o.receivedCount} of ${totalQty(o)} items received</small><div class="track"><div style="width:${Math.min(100,o.receivedCount/totalQty(o)*100)}%"></div></div></div>
-  ${o.routes.map(r=>trackedParcel(o,r)).join('')}${btn('addParcel:'+id,'Add another parcel','Plus')}`
+  ${dispatchPanel(o)}${o.routes.map(r=>trackedParcel(o,r)).join('')}${btn('addParcel:'+id,'Add another parcel','Plus')}`
  }else{
   body=`<div class="card pad stack"><div class="between wrap"><h2>China warehouse</h2>${o.ordered?btn('buy:'+id,'Edit order time','Pencil','link'):''}</div>
   <small>${received(o)} of ${totalQty(o)} items received${o.ordered?' · Ordered '+dt(o.ordered):''}</small>
@@ -209,19 +210,28 @@ function shippingAction(op,o,k,s){
  });break
  case 'delay':form(r.delay?'Resume shipment':'Report delay',actualField()+field('Reason','note'),'Save update',v=>update({kind:r.delay?'resume':'delay',day:v.at.slice(0,10),note:v.note}));break
  case 'milestone':case 'correct':{
-  const edit=op==='correct',steps=Object.entries(db.milestones).slice(legacyStage(r)+1)
+  const edit=op==='correct',later=k==='new',picker=!!o.receiving?.lines.length&&!edit&&(later||canPack(r))
+  let steps=later?[['shipped',db.milestones.shipped]]:Object.entries(db.milestones).slice(legacyStage(r)+1)
+  if(picker&&!later){
+   const end=o.routes.every(x=>x.stage==='paid')?'ordered':'shipped'
+   steps=steps.slice(0,steps.findIndex(([stage])=>stage===end)+1)
+  }
+  let sendItems
   const at=edit?eventTime(r.times[s]):''
   const old=at.length===16?at:''
   const f=form(edit?'Correct shipment time':'Update shipment',`
-  <div class="note mint">${e(contact(o).name)} · ${e(r.label)}<small>${inv(o)}</small></div>
+  <div class="note mint">${e(contact(o).name)} · ${later?'New parcel':e(r.label)}<small>${inv(o)}</small></div>
   ${edit?'<h3>'+e(db.milestones[s])+'</h3><small>Previously recorded · '+dt(at)+'</small>':sel('Shipment stage','stage',s||steps[0][0],steps)}
   ${actualField(old,o.paidOn?o.paidOn.slice(0,10)+'T00:00':'')}
-  ${edit?field('Reason for correction','reason'):'<div id="planned">'+field('Expected shipping date','ship_on',r.ship_on,'date','')+'</div>'+note+'<small>Explain skipped steps or partial dispatches in the note.</small>'}`,'Save update',v=>{
+  ${edit?field('Reason for correction','reason'):'<div id="planned">'+field('Expected shipping date','ship_on',r?.ship_on,'date','')+'</div>'+
+   (picker?'<fieldset id="dispatch">'+dispatchPicker(o,r)+'</fieldset>':'')+note+'<small>Add a note if you skipped a step or want to explain a delay.</small>'}`,'Save update',v=>{
     const day=v.at.slice(0,10),clock=v.at.slice(11)
     if(edit)commit({action:'correct_time',parcel_id:r.id,version:r.version,milestone_key:s,day,clock,reason:v.reason})
+    else if(picker&&v.stage==='shipped')sendItems(day,clock,v.note)
     else update({stage:v.stage,day,clock,note:v.note,...(v.stage==='scheduled'?{ship_on:v.ship_on}:{})})
   })
-  if(!edit){
+  if(picker)sendItems=wireDispatch(f,o,r,commit)
+  else if(!edit){
    const toggle=()=>{$('#planned').hidden=f.elements.stage.value!=='scheduled';f.elements.ship_on.required=!$('#planned').hidden}
    f.elements.stage.onchange=toggle;toggle()
   }

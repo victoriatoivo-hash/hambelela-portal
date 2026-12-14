@@ -54,10 +54,11 @@ const fees=p=>Math.max(0,age(p)-db.cnFree)*db.cnFee*100+Math.max(0,age(p,true)-d
 const storage=o=>sum(o.parcels,p=>p.finalFee??fees(p))
 const balance=o=>price(doc(o)).total+storage(o)-paid(o)
 const funded=o=>!!o.invoice&&paid(o)>=price(doc(o)).total
-const complete=o=>o.savedOnly?o.savedOrder.order_stage==='completed':o.delivered||totalQty(o)>0&&!remaining(o)&&o.parcels.every(p=>p.handover)&&balance(o)<=0
+const complete=o=>o.savedOnly?o.savedOrder.order_stage==='completed':o.delivered&&!partial(o)||totalQty(o)>0&&!remaining(o)&&o.parcels.every(p=>p.handover)&&balance(o)<=0
 function status(o){
  if(o.savedOnly)return [savedStage(o),complete(o)?'mint':'blue']
  if(complete(o))return ['Completed','mint']
+ if(partial(o))return ['Part shipped','honey']
  if(o.existing)return [parcelLocations(o).find(x=>x.zone!=='done')?.status||'Completed','blue']
  if(!o.invoice)return ['Quote','honey']
  if(!funded(o))return ['Awaiting payment','orange']

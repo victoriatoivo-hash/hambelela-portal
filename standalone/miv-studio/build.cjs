@@ -28,7 +28,7 @@ const pdf='const defaultTerms='+JSON.stringify(writer.match(/disclaimer:'([^']+)
  .replace('if(!deliveryOnly(q))doc.text(money(num(i.totalItemCny)*num(q.rateSnapshot.fxRate))','if(!deliveryOnly(q)&&q.rateSnapshot?.fxRate&&i.totalItemCny!=null)doc.text(money(num(i.totalItemCny)*num(q.rateSnapshot.fxRate))')
 
 const license=part(read('../../standalone/miv-studio/license.txt'),'/*','END')
-const js="'use strict';\n"+license+'\nconst icons='+icons+';\n'+design+'\n'+live+'\n'+pdf+'\n'+read('documents.js')+'\n'+read('order-details.js')+'\n'+read('shipping.js')+'\n'+app
+const js="'use strict';\n"+license+'\nconst icons='+icons+';\n'+design+'\n'+live+'\n'+pdf+'\n'+read('documents.js')+'\n'+read('order-details.js')+'\n'+read('dispatch.js')+'\n'+read('shipping.js')+'\n'+app
 if(/localStorage|Sample document|Demo workspace|function seed\(/.test(js))throw Error('Fixture code in production')
 out('assets/js/studio.js',js)
 out('assets/css/studio.css',font+read('style.css')+read('design.css')+read('shipping.css'))

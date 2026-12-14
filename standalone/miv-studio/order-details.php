@@ -20,14 +20,14 @@ function studio_receiving(array $invoice): array {
     $summary=mt_receiving_summary($invoice);
     $lines=[];
     foreach($summary['lines'] as $line){
-        $lines[]=['name'=>$line['name'],'qty'=>$line['qty'],'received'=>$line['received'],'allocated'=>$line['allocated'],
+        $lines[]=['key'=>$line['key'],'name'=>$line['name'],'qty'=>$line['qty'],'received'=>$line['received'],'allocated'=>$line['allocated'],
             'receipts'=>array_map(fn($r)=>['qty'=>$r['qty'],'day'=>$r['received_on'],'note'=>$r['note']],mt_active_receipts($line))];
     }
-    return ['lines'=>$lines,'review'=>$summary['review'],'received'=>$summary['received']];
+    return ['dispatch'=>mt_dispatch_state($invoice,$summary),'lines'=>$lines,'review'=>$summary['review'],'received'=>$summary['received']];
 }
 
 function studio_parcel_details(int $id): array {
-    $contents=array_map(fn($a)=>['name'=>$a['item_name'],'qty'=>(int)$a['qty']],mt_allocations($id));
+    $contents=array_map(fn($a)=>['key'=>$a['line_key'],'name'=>$a['item_name'],'qty'=>(int)$a['qty']],mt_allocations($id));
     $notes=mt_rows("SELECT day,note FROM miv_tracking_events WHERE parcel_id=? AND note<>'' ORDER BY id DESC",[$id]);
     $photos=mt_table('miv_tracking_images')?mt_rows('SELECT f.id,e.day FROM miv_tracking_images f
         JOIN miv_tracking_events e ON e.id=f.event_id WHERE e.parcel_id=? ORDER BY f.id DESC',[$id]):[];

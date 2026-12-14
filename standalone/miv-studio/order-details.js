@@ -88,13 +88,19 @@ function orderProducts(o){
    doc(o).service==='goods'&&cn!=null&&Number.isFinite(+cn)?'¥ '+Number(cn).toFixed(2):'',
    x.source&&x.source!=='Manually Entered'?e(x.source):''].filter(Boolean)
   const l=o.receiving?.lines[k],notes=[]
-  if(l&&l.name===i.name&&l.qty===i.qty){
+  let sent=null
+  if(o.existing&&l&&l.name===i.name&&l.qty===i.qty){
+   if(o.receiving.dispatch?.pending!=null)sent=o.receiving.dispatch.sent[l.key]||0
    if(l.received||l.allocated)notes.push(l.received+' received · '+l.allocated+' assigned')
    for(const r of l.receipts)notes.push(date(r.day)+' · '+r.qty+' received'+(r.note?' · '+e(r.note):''))
-  }else if(o.parcels.length)notes.push(received(o,k)+' of '+i.qty+' received')
+  }else if(o.parcels.length){
+   notes.push(received(o,k)+' of '+i.qty+' received')
+   sent=sum(o.parcels,p=>stage(p)>=1?p.qty[k]||0:0)
+  }
   return `<div class="line">${ico('Package','honey')}<div class="grow"><b>${e(i.qty)} × ${e(i.name)}</b>
    ${specs.length?'<small>'+(x.quoted?'Quoted · ':'')+specs.join(' · ')+'</small>':''}
-   ${notes.map(t=>'<small>'+t+'</small>').join('')}</div>${Number.isInteger(charge)?'<b>'+money(charge)+'</b>':''}</div>`
+   ${notes.map(t=>'<small>'+t+'</small>').join('')}
+   ${sent==null?'':pill(sent===i.qty?'Shipped':(sent?sent+' shipped · ':'')+(i.qty-sent)+' not yet shipped',sent===i.qty?'mint':'honey')}</div>${Number.isInteger(charge)?'<b>'+money(charge)+'</b>':''}</div>`
  }).join('')
  return lines||empty('No item breakdown on this record','Package')
 }
