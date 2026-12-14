@@ -14,13 +14,20 @@ def read(ftp,path):
     return out.getvalue()
 def release(ftp):
     for path in HOOKS:
-        b=read(ftp,path)
-        print(path,digest(b) if b else 'absent', 'repo matches', b and digest(b)==digest(Path(path).read_bytes()))
-        if b:
-            for anchor in [b"navItem('dashboard.php'",b"empNavItem('self-service.php'",b'session_write_close();',b'$destination =',b'<!-- Latest Payslip preview -->',b'</body>', b'ess-inspiration-data',b"require_login();",b"$accountStmt->closeCursor();"]:
-                if anchor in b:print(anchor,b.count(anchor))
-    for path in ['notice-board.php','includes/notice-board.php','includes/notice-board.css','includes/notice-board.js']:
-        print(path,'absent' if read(ftp,HR+path) is None else 'present')
+        code=read(ftp,path).decode().splitlines()
+        if path.endswith('portal-login.php'):
+            for i,line in enumerate(code):
+                if any(t in line for t in ('$accountStmt->closeCursor','session_write_close();','$destination =','$allowedReturn =','$account =','$portalUserId =','$canManageHr =','$hrDb =','$hrEmployeeId =','$accountStmt =','EXCEPTION_START')):
+                    print(i,line[:185])
+                if '$accountStmt->closeCursor' in line:
+                    for k in code[i+1:i+19]:print(k[:135])
+        if path.endswith('self-service.php'):
+            for line in code[-13:]:print(line[:125])
+        if path.endswith('ess-dashboard.php'):
+            for line in code[-5:]:print(line[:125])
+        if 'sidebar.php' in path:
+            for line in code:
+                if "navItem('dashboard.php'" in line or "empNavItem('self-service.php'" in line: print(line[:160])
 if __name__=='__main__':
     host = os.environ['FTP_SERVER']
     canonical = 's11745.sgp1.stableserver.net'
