@@ -187,7 +187,7 @@ function orders(){
 }
 const amountRows=q=>{const p=price(q);if(p.combined)return details([['Goods',money(p.goods)],['Shipping and fees',money(p.shipping)],['Total · '+kg(p.weight),money(p.total),'total']])
  return details([['Goods',money(p.goods)],...(p.singleLeg?[['China to Namibia',money(p.cn)]]:[['China to South Africa',money(p.cn)],['South Africa to Namibia',money(p.na)]]),['Payment fees',money(p.fee)],['Administration',money(p.admin)],['Total · '+kg(p.weight),money(p.total),'total']])}
-const itemRows=q=>q.items.map(i=>`<div class="line">${ico('Package','honey')}<div class="grow"><b>${e(i.name)}</b><small>${i.qty} units · ${i.weight?kg(i.weight*(i.weightType==='line'?1:i.qty)):'Weight on invoice'}${i.cargo?' · '+(i.cargo==='normal'?'Standard':'Battery'):''}</small></div>${q.service==='goods'&&i.price!=null?'<b>¥ '+(i.price*(i.priceType==='line'?1:i.qty)).toFixed(2)+'</b>':''}</div>`).join('')
+const itemRows=q=>q.items.map(i=>`<div class="line">${ico('Package','honey')}<div class="grow"><b>${e(i.name)}</b><small>${i.qty} ${i.qty===1?'unit':'units'} · ${i.weight?kg(i.weight*(i.weightType==='line'?1:i.qty)):'Weight on invoice'}${i.cargo?' · '+(i.cargo==='normal'?'Standard':'Battery'):''}</small></div>${q.service==='goods'&&i.price!=null?'<b>¥ '+(i.price*(i.priceType==='line'?1:i.qty)).toFixed(2)+'</b>':''}</div>`).join('')
 function activityHistory(o){
  const list=[...(o.raw?[{at:o.created,text:'Quote created'}]:[]),...o.log,...o.payments.map(x=>({at:x.at,text:'Payment · '+money(x.amt)+' · '+x.method}))]
  if(o.issued)list.push({at:o.issued,text:'Invoice issued'})

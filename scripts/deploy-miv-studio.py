@@ -34,7 +34,7 @@ def main():
                 q=tmp/p;q.parent.mkdir(parents=True,exist_ok=True);q.write_text(c,encoding="utf-8")
         overlay="standalone/miv-tracking/"
         names=subprocess.check_output(["git","ls-tree","-r","--name-only",BASE,overlay,"standalone/miv-studio/"]).decode().splitlines()
-        for p in names+["scripts/build-miv-tracking.py"]:
+        for p in names+["scripts/build-miv-tracking.py","standalone/miv-bundle.json"]:
             q=tmp/p;q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(subprocess.check_output(["git","show",BASE+":"+p]))
         subprocess.run(["python3",str(tmp/"scripts/build-miv-tracking.py")],check=True)
         subprocess.run(["node",str(tmp/"standalone/miv-studio/build.cjs")],check=True)
