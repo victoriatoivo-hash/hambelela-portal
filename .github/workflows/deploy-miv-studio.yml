@@ -1,0 +1,82 @@
+name: Release mobile MIV Studio
+on:
+  push:
+    branches: ['miv/studio-mobile-release']
+    paths: ['.github/workflows/deploy-miv-studio.yml']
+permissions:
+  contents: read
+concurrency:
+  group: standalone-chin
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/miv/studio-mobile-release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MIV_TRACKING_OWNER_APPROVED_COMMIT: '6112af92610a64343554f10de464013c7031ad67'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          extensions: pdo_sqlite, gd
+      - name: Build the MIV Studio
+        run: |
+          git diff --exit-code "$MIV_TRACKING_OWNER_APPROVED_COMMIT" HEAD -- standalone/miv-bundle.json scripts/build-miv-tracking.py scripts/deploy-miv-studio.py standalone/miv-tracking standalone/miv-studio tests/miv-studio.cjs
+          python3 - <<'PY'
+          import json,pathlib
+          for name,content in json.loads(pathlib.Path('standalone/miv-bundle.json').read_text()).items():
+              path=pathlib.Path(name)
+              assert str(path).startswith(('standalone/miv/','tests/')) and '..' not in path.parts
+              path.parent.mkdir(parents=True,exist_ok=True)
+              path.write_text(content)
+          PY
+          python3 scripts/build-miv-tracking.py
+          for f in standalone/miv/{shipments,track,tracking-store,index}.php; do php -l "$f"; done
+          node --check standalone/miv/assets/js/miv-tracking.js
+          python3 -m py_compile scripts/deploy-miv-studio.py
+      - name: Check invoice and tracking services, build Studio and verify the mobile workflow
+        run: |
+          python3 tests/miv-tracking-test.py
+          node standalone/miv-studio/build.cjs
+          for f in standalone/miv/{index,studio,studio-state,track,shipments,planner,planner-state}.php; do php -l "$f"; done
+          node --check standalone/miv/assets/js/studio.js
+          npm install --prefix "$RUNNER_TEMP/miv-tests" playwright@1.62.1
+          "$RUNNER_TEMP/miv-tests/node_modules/.bin/playwright" install chromium
+          NODE_PATH="$RUNNER_TEMP/miv-tests/node_modules" node tests/miv-studio.cjs
+      - name: Check production standalone baseline
+        env:
+          CHIN_FTP_SERVER: ${{ secrets.CHIN_FTP_SERVER }}
+          CHIN_FTP_USERNAME: ${{ secrets.CHIN_FTP_USERNAME }}
+          CHIN_FTP_PASSWORD: ${{ secrets.CHIN_FTP_PASSWORD }}
+          MIV_TRACKING_MODE: check
+        run: python3 scripts/deploy-miv-studio.py
+      - name: Publish and read back the mobile Studio
+        env:
+          CHIN_FTP_SERVER: ${{ secrets.CHIN_FTP_SERVER }}
+          CHIN_FTP_USERNAME: ${{ secrets.CHIN_FTP_USERNAME }}
+          CHIN_FTP_PASSWORD: ${{ secrets.CHIN_FTP_PASSWORD }}
+          MIV_TRACKING_MODE: deploy
+        run: python3 scripts/deploy-miv-studio.py
+      - name: Verify public invoice-only tracking page
+        run: |
+          curl --fail --silent --show-error --max-time 30 https://chin.hambelelaorganic.com/tracking -o /tmp/miv-track.html
+          grep -F 'Parcel tracking' /tmp/miv-track.html
+          grep -F 'Invoice number' /tmp/miv-track.html
+          ! grep -F 'name="code"' /tmp/miv-track.html
+          for asset in css/studio.css css/studio-shell.css js/studio.js; do
+            curl --fail --silent --show-error --max-time 30 "https://chin.hambelelaorganic.com/assets/$asset?release=$GITHUB_SHA" -o /tmp/chin-asset
+            cmp "standalone/miv/assets/$asset" /tmp/chin-asset
+          done
+          curl --silent --show-error --max-time 30 -D /tmp/planner-headers -o /dev/null https://chin.hambelelaorganic.com/planner.php
+          grep -iE '^location: (/|https://chin.hambelelaorganic.com/)login.php' /tmp/planner-headers
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: miv-tracking-release-${{ github.run_id }}
+          path: miv-tracking-deployment-report.json
+          if-no-files-found: warn
