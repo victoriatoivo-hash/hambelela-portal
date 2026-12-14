@@ -147,6 +147,8 @@ body.ess-dashboard {margin:0; min-height:100vh; background:var(--cream); color:v
 .ess-dashboard :is([data-ess-accent="Packing List"],.ess-nav-item[aria-label="Packing List"]) {--app-accent:#24796F; --app-tint:#E4F3EE; --app-light:#A0DBCC;}
 .ess-dashboard :is([data-ess-accent="Courier"],.ess-nav-item[aria-label="Courier"]) {--app-accent:#AF542B; --app-tint:#FAEBE3; --app-light:#F2BC9B;}
 .ess-dashboard :is([data-ess-accent="HR Portal"],.ess-nav-item[aria-label="HR Portal"]) {--app-accent:#A44D68; --app-tint:#F8EAF0; --app-light:#F1B7C9;}
+.ess-dashboard [data-ess-accent="POS"] {--app-accent:#4FB8D3; --app-tint:#CDEFF4; --app-light:#7CC8D6;}
+.ess-dashboard [data-ess-accent="POS"] .ess-module-icon {color:#243B53;}
 .ess-dashboard :is([data-ess-accent="Marketing"],.ess-nav-item[aria-label="Marketing"]) {--app-accent:#A23D8A; --app-tint:#F6E8F3; --app-light:#EAAFE0;}
 .ess-dashboard :is([data-ess-accent="System Issues Log"],.ess-nav-item[aria-label="System Issues Log"]) {--app-accent:#52667B; --app-tint:#EAF0F5; --app-light:#BACEE0;}
 .ess-dashboard .ess-sidebar .ess-nav-item[aria-label]>svg {color:var(--app-light);}

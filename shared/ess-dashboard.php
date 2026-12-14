@@ -49,6 +49,21 @@ if ($roleKey === 'owner_admin') {
     array_splice($apps, $essShortcutPosition, 0, $essOwnerShortcuts);
 }
 // End owner dashboard shortcuts.
+
+// Keep the POS launcher next to the existing, permission-filtered Orders card.
+// The staff sign-in flow verifies the current portal identity.
+$essModuleCards = array_values($apps);
+$essPosUrl = 'https://hambelelaorganic.com/?hpos_staff=start';
+$essDashboardUrls = array_column($essModuleCards, 'href');
+$essOrdersIndex = array_search(BASE_URL.'/apps/operations/orders-board.php', $essDashboardUrls, true);
+if ($essOrdersIndex !== false && !in_array($essPosUrl, $essDashboardUrls, true)) {
+    array_splice($essModuleCards, $essOrdersIndex + 1, 0, [[
+        'name' => 'POS',
+        'desc' => 'Point of sale for in-store sales and payments',
+        'icon' => 'shopping-cart',
+        'href' => $essPosUrl,
+    ]]);
+}
 ?>
 <main id="ess-main" class="workspace ess-dashboard-main<?= !empty($driverMobileProfile) ? ' driver-dashboard' : '' ?>" tabindex="-1">
     <?php include __DIR__.'/ess-topbar.php'; ?>
@@ -73,7 +88,7 @@ if ($roleKey === 'owner_admin') {
     <?php endif; ?>
     <div class="ess-section-heading"><h2>Business modules</h2><span>Everything you need, in one place</span></div>
     <section class="ess-module-grid" id="ess-modules" aria-label="Business apps">
-        <?php foreach ($apps as $index => $app): ?>
+        <?php foreach ($essModuleCards as $index => $app): ?>
         <a class="ess-module-card" data-ess-module data-ess-accent="<?= $essEscape($app['accent'] ?? $app['name']) ?>" data-search="<?= $essEscape($app['name'] . ' ' . $app['desc']) ?>" href="<?= $essEscape($app['href']) ?>" style="--ess-order:<?= (int) $index ?>" aria-label="<?= $essEscape($app['name'] . ' — ' . $app['desc']) ?>">
             <span class="ess-module-icon"><i data-lucide="<?= $essEscape($app['icon']) ?>" aria-hidden="true"></i></span>
             <h3><?= $essEscape($app['name']) ?></h3><p><?= $essEscape($app['desc']) ?></p>
