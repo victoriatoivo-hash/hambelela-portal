@@ -122,6 +122,25 @@ try {
             : 'The linked HR profile does not have an active HR Portal employee account.');
     }
 
+    // HR notice peek uses the verified account without changing the HR session.
+    if (($_GET['hr_board'] ?? '') === 'peek') {
+        header('Cache-Control: private, no-store');
+        header('Content-Type: application/json; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        if ($canManageHr || $account['role'] !== 'employee') {
+            http_response_code(403);
+            exit;
+        }
+        session_write_close();
+        require_once __DIR__.'/includes/notice-board.php';
+        $noticeBoard = new HrNoticeBoard($hrDb, [
+            'id' => (int)$account['id'], 'role' => 'employee', 'emp_id' => (int)$account['employee_id']
+        ]);
+        echo json_encode($noticeBoard->view(true), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        exit;
+    }
+    // End HR notice peek.
+
     session_write_close();
     session_name('hambelela_hr_test_session');
     // Do not reuse or regenerate the Business Portal session ID under the HR
@@ -145,6 +164,9 @@ try {
 
     $requested = trim((string)($_GET['return'] ?? ''));
     $allowedReturn = preg_match('#^(?:my-loans|loan-view)\.php(?:\?[A-Za-z0-9_=&%-]+)?$#', $requested) ? $requested : '';
+    if (!$canManageHr && is_string($_GET['notice'] ?? null) && preg_match('/^[1-9][0-9]{0,9}$/D', $_GET['notice'])) {
+        $allowedReturn = 'notice-board.php?notice=' . $_GET['notice'];
+    }
     $destination = $allowedReturn !== '' ? $allowedReturn : ($canManageHr ? 'dashboard.php' : 'self-service.php');
     header('Location: ' . (BASE_URL ?: '') . '/apps/hr-portal/' . $destination, true, 303);
     exit;

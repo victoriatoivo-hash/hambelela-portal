@@ -137,5 +137,8 @@ if ($essOrdersIndex !== false && !in_array($essPosUrl, $essDashboardUrls, true))
     <footer class="ess-page-footer"><span>essentials · Hambelela Organic</span><span>Built around your business.</span></footer>
 </main>
 <?php include __DIR__.'/ess-mobile-navigation.php'; ?>
+<?php if ($roleKey !== 'owner_admin' && function_exists('portal_user_can_access_feature') && portal_user_can_access_feature('hr') && !empty($_SESSION['user']['id'])): ?>
+<script defer data-popup="1" data-session="<?= hash('sha256', $_SESSION['user']['id'].'|'.($_SESSION['authenticated_at'] ?? '')) ?>" src="<?= BASE_URL ?>/apps/hr-portal/includes/notice-board.js?v=1"></script>
+<?php endif; ?>
 <script type="application/json" id="ess-inspiration-data"><?= json_encode(ess_inspiration_catalog(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?></script>
 <script defer src="<?= BASE_URL ?>/assets/js/ess-dashboard.js?v=<?= filemtime(BASE_PATH . '/assets/js/ess-dashboard.js') ?>"></script>

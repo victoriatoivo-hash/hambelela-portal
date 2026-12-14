@@ -313,6 +313,7 @@ $currentPage = 'self-service.php';
       </div>
     </div>
     <?php endif ?>
+    <?php include __DIR__.'/includes/notice-widget.php'; ?>
   </div>
 </div>
 </body>

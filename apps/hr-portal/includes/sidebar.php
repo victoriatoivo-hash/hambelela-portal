@@ -42,6 +42,7 @@ function navItem($href, $icon, $label, $badge=0, $current='') {
     <div class="nav-section">Overview</div>
     <?= navItem('../../index.php','fa-solid fa-arrow-left','Back to Portal',0,$currentPage) ?>
     <?= navItem('dashboard.php','fa-solid fa-house','Dashboard',0,$currentPage) ?>
+    <?= navItem('notice-board.php','fa-solid fa-bullhorn','HR Notice Board',0,$currentPage) ?>
     <?php if ((int)($user['emp_id'] ?? 0) > 0): ?>
       <?= navItem('self-service.php','fa-solid fa-user','My HR Profile',0,$currentPage) ?>
     <?php endif ?>

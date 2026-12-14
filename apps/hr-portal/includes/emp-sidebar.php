@@ -54,6 +54,7 @@ function empNavItem($href, $icon, $label, $badge=0, $current='') {
     <div class="nav-section">My Portal</div>
     <?= empNavItem('../../index.php','fa-solid fa-arrow-left','Back to Portal',0,$currentPage) ?>
     <?= empNavItem('self-service.php','fa-solid fa-house','My Dashboard',0,$currentPage) ?>
+    <?= empNavItem('notice-board.php','fa-solid fa-bullhorn','HR Notice Board',0,$currentPage) ?>
     <?= empNavItem('my-notifications.php','fa-regular fa-bell','Notifications',$empUnread,$currentPage) ?>
     <div class="nav-section">Requests</div>
     <?= empNavItem('my-leave.php','fa-solid fa-calendar-xmark','My Leave',0,$currentPage) ?>

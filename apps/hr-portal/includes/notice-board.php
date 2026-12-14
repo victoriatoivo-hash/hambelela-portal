@@ -1,0 +1,237 @@
+<?php
+declare(strict_types=1);
+
+// Keep the HR application and the portal SSO bridge on separate connections.
+// All stored wall times are CAT, including scheduled publication.
+final class HrNoticeBoard
+{
+    private PDO $db;
+    private int $uid;
+    private int $employee;
+    private bool $admin;
+
+    public function __construct(PDO $db, array $user)
+    {
+        $this->db = $db;
+        $this->uid = (int)($user['id'] ?? 0);
+        $this->employee = (int)($user['emp_id'] ?? 0);
+        $this->admin = ($user['role'] ?? '') === 'admin';
+        $this->checkUser();
+    }
+
+    private function query(string $sql, array $params = []): PDOStatement
+    {
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt;
+    }
+
+    private function checkUser(): void
+    {
+        $sql = $this->admin
+            ? "SELECT id FROM users WHERE id=? AND role='admin' AND active=1"
+            : "SELECT u.id FROM users u JOIN employees e ON e.id=u.employee_id
+               WHERE u.id=? AND u.role='employee' AND u.active=1 AND e.id=? AND e.status='active'";
+        if (!$this->query($sql, $this->admin ? [$this->uid] : [$this->uid,$this->employee])->fetchColumn()) {
+            throw new DomainException('Your HR access has changed. Please sign in again.');
+        }
+    }
+
+    // Only HR administration initializes storage. Dashboard reads never perform DDL.
+    public function initialize(): void
+    {
+        if (!$this->admin) throw new DomainException('HR administration required.');
+        $this->db->exec("CREATE TABLE IF NOT EXISTS hr_board_notices (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, author INT UNSIGNED NOT NULL,
+            kind VARCHAR(16) NOT NULL, title VARCHAR(160) NOT NULL, message TEXT NOT NULL,
+            audience VARCHAR(190) NOT NULL, content MEDIUMTEXT NOT NULL,
+            created_at DATETIME NOT NULL, publish_at DATETIME NOT NULL, due_at DATETIME NULL,
+            withdrawn_at DATETIME NULL, withdrawn_by INT UNSIGNED NULL,
+            INDEX (withdrawn_at,publish_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $this->db->exec("CREATE TABLE IF NOT EXISTS hr_board_recipients (
+            notice_id INT UNSIGNED NOT NULL, employee_id INT UNSIGNED NOT NULL,
+            attempts MEDIUMTEXT NOT NULL, completed_at DATETIME NULL,
+            PRIMARY KEY (notice_id,employee_id), INDEX (employee_id,completed_at),
+            FOREIGN KEY (notice_id) REFERENCES hr_board_notices(id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
+
+    private static function now(): string
+    {
+        return (new DateTimeImmutable('now',new DateTimeZone('Africa/Windhoek')))->format('Y-m-d H:i:s');
+    }
+
+    private static function time($s): ?string
+    {
+        if ($s === '' || $s === null) return null;
+        $dt = is_string($s) ? DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$s,new DateTimeZone('Africa/Windhoek')) : false;
+        if (!$dt || $dt->format('Y-m-d\TH:i') !== $s) throw new InvalidArgumentException('Check the date and time.');
+        return $dt->format('Y-m-d H:i:s');
+    }
+
+    private static function text($s,int $max): string
+    {
+        if (!is_string($s) || trim($s)==='' || mb_strlen($s)>$max) throw new InvalidArgumentException('Check the text fields and their lengths.');
+        return trim($s);
+    }
+
+    private static function options($values): array
+    {
+        if (!is_array($values) || count($values)<2 || count($values)>20) throw new InvalidArgumentException('Use 2 to 20 choices.');
+        $options = array_map(fn($s)=>self::text($s,500),array_values($values));
+        if (count(array_unique($options))!==count($options)) throw new InvalidArgumentException('Each choice must be different.');
+        return $options;
+    }
+
+    private static function number($value,int $min,int $max): int
+    {
+        if (!is_int($value) || $value<$min || $value>$max) throw new InvalidArgumentException('Check the selection or number.');
+        return $value;
+    }
+
+    private function staff(): array
+    {
+        return $this->query("SELECT e.id, CONCAT(e.first_name,' ',e.last_name) AS name,
+            COALESCE(e.emp_number,'') AS code, TRIM(COALESCE(e.department,'')) AS department
+            FROM employees e WHERE e.status='active' AND EXISTS
+            (SELECT 1 FROM users u WHERE u.employee_id=e.id AND u.role='employee' AND u.active=1)
+            ORDER BY e.first_name,e.last_name,e.id")->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    private function create(array $in,string $now): void
+    {
+        $kind = $in['kind'] ?? '';
+        if (!in_array($kind,['Task','Announcement','Choice','Quiz'],true)) throw new InvalidArgumentException('Select a notice type.');
+        $title = self::text($in['title']??null,95);
+        $message = self::text($in['body']??null,1600);
+        $publish = self::time($in['release']??'') ?? $now;
+        $due = self::time($in['due']??'');
+        if ($publish<$now || ($due && $due<=$publish)) throw new InvalidArgumentException('Check that publication is in the future and before the deadline.');
+        $content = [];
+        if ($kind==='Choice') $content['options']=self::options($in['options']??null);
+        if ($kind==='Quiz') {
+            $content['pass']=self::number($in['pass']??null,1,100);
+            $content['limit']=self::number($in['limit']??null,1,10);
+            $questions=$in['questions']??null;
+            if (!is_array($questions) || !$questions || count($questions)>30) throw new InvalidArgumentException('Use 1 to 30 quiz questions.');
+            foreach ($questions as $q) {
+                $opts=self::options($q['options']??null);
+                $content['questions'][]=['title'=>self::text($q['title']??null,220),'options'=>$opts,
+                    'correct'=>self::number($q['correct']??null,0,count($opts)-1)];
+            }
+        }
+        // Freeze the audience at creation. Later hires never inherit previous notices.
+        $to=$in['who']??'';
+        $targets=[];
+        foreach ($this->staff() as $person) {
+            if ($to==='all') $label='All staff';
+            elseif ($to==='employee:'.$person['id']) $label=$person['name'];
+            elseif ($person['department']!=='' && $to==='department:'.$person['department']) $label=$person['department'];
+            else continue;
+            $targets[]=(int)$person['id'];
+        }
+        if (!$targets) throw new InvalidArgumentException('No active HR employee accounts match that selection.');
+        $this->query('INSERT INTO hr_board_notices (author,kind,title,message,audience,content,created_at,publish_at,due_at) VALUES (?,?,?,?,?,?,?,?,?)',
+            [$this->uid,$kind,$title,$message,$label,json_encode($content,JSON_THROW_ON_ERROR),$now,$publish,$due]);
+        $id=(int)$this->db->lastInsertId();
+        $add=$this->db->prepare("INSERT INTO hr_board_recipients (notice_id,employee_id,attempts) VALUES (?,?,'[]')");
+        foreach ($targets as $target) $add->execute([$id,$target]);
+    }
+
+    private function respond(array $in,string $now): void
+    {
+        // Serialize with withdrawal and reject stale tabs before counting an attempt.
+        $id=self::number($in['id']??null,1,PHP_INT_MAX);
+        $row=$this->query("SELECT n.kind,n.content,r.attempts FROM hr_board_notices n
+            JOIN hr_board_recipients r ON r.notice_id=n.id
+            WHERE n.id=? AND r.employee_id=? AND r.completed_at IS NULL AND n.withdrawn_at IS NULL
+            AND n.publish_at<=? FOR UPDATE",[$id,$this->employee,$now])->fetch(PDO::FETCH_ASSOC);
+        if (!$row) throw new DomainException('This notice is no longer pending. Refresh the board.');
+        $history=json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR);
+        if (($in['version']??null)!==count($history)) throw new DomainException('A response has already been saved. Refresh the board.');
+        $content=json_decode($row['content'],true,512,JSON_THROW_ON_ERROR);
+        $attempt=['at'=>$now];
+        $done=true;
+        $picks=$in['picks']??null;
+        $questions=$content['questions']??(isset($content['options'])?[$content]:[]);
+        if (!is_array($picks) || count($picks)!==count($questions)) throw new InvalidArgumentException('Select an answer for every question.');
+        $right=0;
+        foreach ($questions as $i=>$q) {
+            $v=self::number($picks[$i]??null,0,count($q['options'])-1);
+            $attempt['picks'][]=$v;
+            if ($v===($q['correct']??null)) $right++;
+        }
+        if ($row['kind']==='Quiz') {
+            $attempt['score']=intdiv($right*100,count($questions));
+            $done=$attempt['score']>=$content['pass'] || count($history)+1>=$content['limit'];
+        }
+        $history[]=$attempt;
+        $this->query('UPDATE hr_board_recipients SET attempts=?, completed_at=? WHERE notice_id=? AND employee_id=?',
+            [json_encode($history,JSON_THROW_ON_ERROR),$done?$now:null,$id,$this->employee]);
+    }
+
+    public function change(array $in): void
+    {
+        $this->db->beginTransaction();
+        try {
+            $this->checkUser();
+            $action=$in['action']??'';
+            $now=self::now();
+            if ($this->admin && $action==='create') $this->create($in,$now);
+            elseif (!$this->admin && $action==='respond') $this->respond($in,$now);
+            elseif ($this->admin && in_array($action,['withdraw','publish'],true)) {
+                $id=self::number($in['id']??null,1,PHP_INT_MAX);
+                $stmt=$action==='withdraw'
+                    ? $this->query('UPDATE hr_board_notices SET withdrawn_at=?,withdrawn_by=? WHERE id=? AND withdrawn_at IS NULL',[$now,$this->uid,$id])
+                    : $this->query('UPDATE hr_board_notices SET publish_at=? WHERE id=? AND withdrawn_at IS NULL AND publish_at>?',[$now,$id,$now]);
+                if (!$stmt->rowCount()) throw new DomainException('This notice changed. Refresh the board.');
+            } else throw new DomainException('You cannot perform this action.');
+            $this->db->commit();
+        } catch (Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    public function view(bool $popup=false): array
+    {
+        $now=self::now();
+        $result=['admin'=>$this->admin,'items'=>[],'now'=>$now];
+        if ($popup && $this->admin) return $result;
+        if (!$this->admin && !$this->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+             AND table_name='hr_board_recipients'")->fetchColumn()) return $result;
+        if ($this->admin) $result['staff']=$this->staff();
+        $where='n.withdrawn_at IS NULL';
+        $args=[];
+        if (!$this->admin) {
+            $where.=' AND r.employee_id=?';$args[]=$this->employee;
+            if ($popup) {$where.=' AND n.publish_at<=? AND r.completed_at IS NULL';$args[]=$now;}
+        }
+        $rows=$this->query("SELECT n.id,n.kind,n.title,n.message,n.audience,n.content,n.publish_at,n.due_at,
+            r.employee_id,r.completed_at,r.attempts,CONCAT(e.first_name,' ',e.last_name) AS name
+            FROM hr_board_notices n JOIN hr_board_recipients r ON n.id=r.notice_id
+            LEFT JOIN employees e ON e.id=r.employee_id WHERE $where
+            ORDER BY n.publish_at DESC,n.id DESC,e.first_name,r.employee_id",$args);
+        $items=[];
+        while ($row=$rows->fetch(PDO::FETCH_ASSOC)) {
+            $id=(int)$row['id'];
+            if (!isset($items[$id])) {
+                $scheduled=$row['publish_at']>$now;
+                $items[$id]=['id'=>$id,'title'=>$row['title'],'kind'=>$row['kind'],'release'=>$row['publish_at'],'scheduled'=>$scheduled];
+                if (!$this->admin && $scheduled) continue;
+                $items[$id]+=['body'=>$row['message'],'due'=>$row['due_at']];
+                if ($popup) continue;
+                $content=json_decode($row['content'],true,512,JSON_THROW_ON_ERROR);
+                foreach ($content['questions']??[] as $k=>$q) unset($content['questions'][$k]['correct']);
+                $items[$id]+=$content;
+                if ($this->admin) $items[$id]['audience']=$row['audience'];
+            }
+            $response=['done'=>$row['completed_at'],'tries'=>json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR)];
+            if ($this->admin) $items[$id]['people'][]=['name'=>$row['name']?:'Former employee']+$response;
+            else $items[$id]+=$response;
+        }
+        $result['items']=array_values($items);
+        return $result;
+    }
+}
