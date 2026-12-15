@@ -15,9 +15,7 @@ def read(ftp,path):
 def release(ftp):
     buf=io.BytesIO()
     with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-        for folder in ['apps/operations','shared','assets/js','api']:
-            print(folder,[Path(p).name for p in ftp.nlst(folder) if re.search(r'order|courier|notification|paid|popup|fulfil|shipping',Path(p).name,re.I)])
-        for path in ['apps/operations/'+file+'.php' for file in ('operations','orders-board-action','orders-board-data','orders-list-query','sync-orders','courier-order-requirements','orders-pos-method','orders-gateway-sync','orders-board','courier')]+['assets/js/notifications-ui.js','shared/notifications.php','shared/header.php','assets/js/orders-board.js','api/notifications-feed.php','assets/js/task-assignment-popup.js','notifications-api.php']:
+        for path in ['api/notifications.php','assets/js/portal.js','shared/woocommerce.php']:
             data=read(ftp,path)
             if not data: continue
             print(path,digest(data),'matches' if Path(path).exists() and digest(data)==digest(Path(path).read_bytes()) else 'different')
