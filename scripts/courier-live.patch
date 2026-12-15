@@ -1,0 +1,179 @@
+--- a/apps/operations/operations.php
++++ b/apps/operations/operations.php
+@@ -8,0 +9,2 @@
++require_once __DIR__ . '/order-routing.php';
++require_once __DIR__ . '/courier-payments.php';
+@@ -278,2 +280,9 @@
+-    db()->prepare('UPDATE ops_orders SET portal_paid_confirmed = ?, portal_paid_source = ?, portal_paid_decided_at = UTC_TIMESTAMP(), portal_paid_decided_by_employee_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+-        ->execute([$confirmed ? 1 : 0, $source, $employeeId, $orderId]);
++    $write = static function () use ($confirmed, $source, $employeeId, $orderId): void {
++        db()->prepare('UPDATE ops_orders SET portal_paid_confirmed = ?, portal_paid_source = ?, portal_paid_decided_at = UTC_TIMESTAMP(), portal_paid_decided_by_employee_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
++            ->execute([$confirmed ? 1 : 0, $source, $employeeId, $orderId]);
++    };
++    if ($source === 'auto_not_confirmed' || $source === 'auto_walk_in') {
++        $write();
++        return;
++    }
++    ops_write_courier_payments([$orderId], $write);
+@@ -290,0 +300 @@
++        && !in_array($wcOrder['status'] ?? '', ['failed','cancelled','refunded'], true)
+@@ -437 +447 @@
+-    if (preg_match('/courier|nampost|nam_post|pudo|shipping|\bship\b/', $value)) return 'courier';
++    if (preg_match('/courier|nampost|nam_post|pudo|easy_parcel|jet_x|shipping|\bship\b/', $value)) return 'courier';
+@@ -445,11 +455 @@
+-    $line = (array) (($order['shipping_lines'][0] ?? null) ?: []);
+-    $methodId = trim((string) ($line['method_id'] ?? ''));
+-    $methodTitle = trim((string) ($line['method_title'] ?? ''));
+-    $raw = trim($methodId . ' ' . $methodTitle);
+-    // A shipping method ID describes the rate mechanism, not necessarily the
+-    // fulfilment mode: free_shipping can be titled "Free delivery" or "Pickup".
+-    // Prefer an explicit saved title, then fall back to the method identifier.
+-    $titleMode = preg_match('/courier|nampost|nam[ _-]?post|pudo|delivery|pickup|pick[ _-]?up|collection|collect/i', $methodTitle)
+-        ? ops_normalize_fulfilment_mode($methodTitle) : 'unknown';
+-    $mode = $raw === '' ? 'collection' : ($titleMode !== 'unknown' ? $titleMode : ops_normalize_fulfilment_mode($methodId));
+-    if ($mode === 'unknown') $mode = ops_normalize_fulfilment_mode($methodTitle);
++    [$mode, $raw] = ops_checkout_mode($order);
+--- a/apps/operations/orders-board-action.php
++++ b/apps/operations/orders-board-action.php
+@@ -626,0 +627,5 @@
++    // Keep an explicit staff correction when the website refreshes an order.
++    $hasFulfilmentMode = ops_column_exists('ops_orders', 'fulfilment_mode');
++    $modeUpdate = $hasFulfilmentMode
++        ? "fulfilment_mode = CASE WHEN NULLIF(fulfilment_mode, '') IS NULL OR fulfilment_mode = order_type THEN VALUES(order_type) ELSE fulfilment_mode END,"
++        : '';
+@@ -657 +662 @@
+-                    order_type = VALUES(order_type),
++                    {$modeUpdate} order_type = VALUES(order_type),
+@@ -672 +677 @@
+-                    order_type = VALUES(order_type),
++                    {$modeUpdate} order_type = VALUES(order_type),
+@@ -772,0 +778,3 @@
++            if ($affected === 1 && $hasFulfilmentMode) {
++                $pdo->prepare('UPDATE ops_orders SET fulfilment_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$orderType, $orderId]);
++            }
+@@ -778 +786,5 @@
+-            ops_sync_dpo_payment($orderId, $order);
++            if (ops_wc_dpo_state($order) !== null) {
++                ops_write_courier_payments([$orderId], static function () use ($orderId, $order): void {
++                    ops_sync_dpo_payment($orderId, $order);
++                });
++            }
+@@ -780,3 +791,0 @@
+-            if (ops_column_exists('ops_orders', 'fulfilment_mode')) {
+-                $pdo->prepare('UPDATE ops_orders SET fulfilment_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$orderType, $orderId]);
+-            }
+@@ -2139 +2148 @@
+-                $changed = $writeBulk();
++                $changed = $field === 'payment_status' ? ops_write_courier_payments($ids, $writeBulk) : $writeBulk();
+--- a/apps/operations/sync-orders.php
++++ b/apps/operations/sync-orders.php
+@@ -156,0 +157,5 @@
++        // Keep an explicit staff correction when the website refreshes an order.
++        $hasFulfilmentMode = ops_column_exists('ops_orders', 'fulfilment_mode');
++        $modeUpdate = $hasFulfilmentMode
++            ? "fulfilment_mode = CASE WHEN NULLIF(fulfilment_mode, '') IS NULL OR fulfilment_mode = order_type THEN VALUES(order_type) ELSE fulfilment_mode END,"
++            : '';
+@@ -183 +188 @@
+-                order_type = VALUES(order_type),
++                {$modeUpdate} order_type = VALUES(order_type),
+@@ -276,0 +282,3 @@
++            if ($affected === 1 && $hasFulfilmentMode) {
++                $pdo->prepare('UPDATE ops_orders SET fulfilment_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$orderType, $orderId]);
++            }
+@@ -282 +290,5 @@
+-            ops_sync_dpo_payment($orderId, $order);
++            if (ops_wc_dpo_state($order) !== null) {
++                ops_write_courier_payments([$orderId], static function () use ($orderId, $order): void {
++                    ops_sync_dpo_payment($orderId, $order);
++                });
++            }
+@@ -284,3 +295,0 @@
+-            if (ops_column_exists('ops_orders', 'fulfilment_mode')) {
+-                $pdo->prepare('UPDATE ops_orders SET fulfilment_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$orderType, $orderId]);
+-            }
+--- a/apps/operations/orders-gateway-sync.php
++++ b/apps/operations/orders-gateway-sync.php
+@@ -48,3 +48,3 @@
+-        // Import refreshes the base shipping/customer note on each poll.
+-        db()->prepare('UPDATE ops_orders SET payment_method = ?, notes = ?, portal_paid_confirmed = ? WHERE id = ?')
+-            ->execute(['DPO payment', $notes, $state['paid'] ? 1 : 0, $orderId]);
++        // Refresh the note without replaying an old decision over a manual confirmation.
++        db()->prepare('UPDATE ops_orders SET payment_method = ?, notes = ? WHERE id = ?')
++            ->execute(['DPO payment', $notes, $orderId]);
+--- a/shared/notifications.php
++++ b/shared/notifications.php
+@@ -463,0 +464,12 @@
++    if ($relatedType === 'courier_order_paid') {
++        if (!user_has_role('packer', 'packer_production_staff')) return false;
++        $courierMode = notifications_courier_mode_sql();
++        $stmt = db()->prepare("UPDATE notification_recipients nr JOIN notifications n ON n.id=nr.notification_id
++            JOIN ops_orders o ON o.id=n.related_id SET nr.delivered_at=NOW()
++            WHERE nr.notification_id=? AND nr.employee_id=? AND nr.delivered_at IS NULL
++            AND nr.read_at IS NULL AND nr.cleared_at IS NULL AND o.portal_paid_confirmed=1
++            AND o.status NOT IN ('cancelled','canceled','refunded','failed')
++            AND {$courierMode}");
++        $stmt->execute([$notificationId, $employeeId]);
++        return $stmt->rowCount() > 0;
++    }
+@@ -956,0 +969,22 @@
++function notifications_courier_mode_sql(): string
++{
++    return "COALESCE(NULLIF(o.fulfilment_mode,''),o.order_type) REGEXP 'courier|nampost|nam_post|pudo|easy_parcel|jet_x|shipping'";
++}
++
++/** Separate from the five latest items so batch payments and offline staff are covered. */
++function notifications_courier_payments(int $employeeId): array
++{
++    if (!user_has_role('packer', 'packer_production_staff')) return [];
++    $courierMode = notifications_courier_mode_sql();
++    $stmt = db()->prepare("SELECT n.id, n.title, n.message, n.related_type, n.related_id, n.action_link, n.module
++        FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id
++        JOIN ops_orders o ON o.id=n.related_id
++        WHERE nr.employee_id=? AND n.related_type='courier_order_paid'
++        AND nr.read_at IS NULL AND nr.cleared_at IS NULL AND nr.delivered_at IS NULL
++        AND o.portal_paid_confirmed=1 AND o.status NOT IN ('cancelled','canceled','refunded','failed')
++        AND {$courierMode}
++        ORDER BY n.id LIMIT 10");
++    $stmt->execute([$employeeId]);
++    return $stmt->fetchAll(PDO::FETCH_ASSOC);
++}
++
+@@ -1003 +1037,2 @@
+-        return ['unread_count' => $unread, 'latest' => $rows, 'preferences' => notifications_preferences($employeeId)];
++        return ['unread_count' => $unread, 'latest' => $rows, 'preferences' => notifications_preferences($employeeId),
++            'courier_payments' => notifications_courier_payments($employeeId)];
+--- a/assets/js/portal.js
++++ b/assets/js/portal.js
+@@ -706,0 +707 @@
++    const courierQueued = new Set();
+@@ -707,0 +709 @@
++      const isCourierPayment = notification.related_type === 'courier_order_paid';
+@@ -718,0 +721 @@
++      if (isCourierPayment) courierQueued.delete(Number(notification.id));
+@@ -731 +734 @@
+-      const stateLabel = isMarketing ? (isMarketingNote?noteLabel:(notification.related_type==='marketing_review'?'Marketing Assignment Ready for Review':'New Marketing Assignment')) : isLoanAgreement ? 'Loan Agreement' : isDelivery ? 'New Delivery Assignment' : (({due_today:'Due Today', overdue:'Overdue', upcoming:'Upcoming', urgent:'Urgent', normal:'Task'})[state] || 'Task');
++      const stateLabel = isCourierPayment ? 'Packing' : isMarketing ? (isMarketingNote?noteLabel:(notification.related_type==='marketing_review'?'Marketing Assignment Ready for Review':'New Marketing Assignment')) : isLoanAgreement ? 'Loan Agreement' : isDelivery ? 'New Delivery Assignment' : (({due_today:'Due Today', overdue:'Overdue', upcoming:'Upcoming', urgent:'Urgent', normal:'Task'})[state] || 'Task');
+@@ -756,0 +760 @@
++      if (isCourierPayment) toast.insertAdjacentHTML('beforeend', '<div class="portal-toast-actions"><button type="button" data-toast-courier>View order</button><button type="button" data-toast-read>Got it</button></div>');
+@@ -773,0 +778,4 @@
++      toast.querySelector('[data-toast-courier]')?.addEventListener('click', async () => {
++        await markState('viewed');
++        window.location.assign(notification.action_link);
++      });
+@@ -828 +836 @@
+-      if(!isMarketing&&!isDelivery)window.setTimeout(close, 5000);
++      if(!isMarketing&&!isDelivery)window.setTimeout(close, isCourierPayment ? 15000 : 5000);
+@@ -902,0 +911,6 @@
++        for (const notification of data.courier_payments || []) {
++          const id = Number(notification.id);
++          if (!id || courierQueued.has(id) || courierQueued.size >= 10) continue;
++          courierQueued.add(id);
++          queuePortalToast(notification);
++        }
+@@ -912,0 +927 @@
++            if (notification.related_type === 'courier_order_paid') return;
+--- a/assets/js/orders-board.js
++++ b/assets/js/orders-board.js
+@@ -120 +120 @@
+-    search: '',
++    search: (new URLSearchParams(window.location.search).get('courier_order') || '').slice(0, 100),

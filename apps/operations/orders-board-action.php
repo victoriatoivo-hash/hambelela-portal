@@ -620,6 +620,11 @@ function ops_board_sync_website_orders(?string $date = null): array
     $displayDateTimeColumn = ops_order_display_datetime_update_column();
     $displayDateTimeInsertColumn = $displayDateTimeColumn !== 'created_at' ? ', ' . $displayDateTimeColumn : '';
     $displayDateTimeInsertValue = $displayDateTimeColumn !== 'created_at' ? ', ?' : '';
+    // Keep an explicit staff correction when the website refreshes an order.
+    $hasFulfilmentMode = ops_column_exists('ops_orders', 'fulfilment_mode');
+    $modeUpdate = $hasFulfilmentMode
+        ? "fulfilment_mode = CASE WHEN NULLIF(fulfilment_mode, '') IS NULL OR fulfilment_mode = order_type THEN VALUES(order_type) ELSE fulfilment_mode END,"
+        : '';
     $displayDateTimeUpdate = $displayDateTimeColumn . ' = VALUES(' . $displayDateTimeColumn . ')';
     $imported = 0;
     $updated = 0;
@@ -650,7 +655,7 @@ function ops_board_sync_website_orders(?string $date = null): array
                     payment_method = CASE WHEN VALUES(payment_method) <> '' THEN VALUES(payment_method) ELSE payment_method END,
                     total_amount = VALUES(total_amount),
                     {$breakdownUpdates}
-                    order_type = VALUES(order_type),
+                    {$modeUpdate} order_type = VALUES(order_type),
                     notes = VALUES(notes),
                     workload_score = VALUES(workload_score),
                     {$displayDateTimeUpdate}"
@@ -665,7 +670,7 @@ function ops_board_sync_website_orders(?string $date = null): array
                     /* Existing operational customer corrections are authoritative.
                        Woo values are still used when an order is first imported. */
                     payment_method = CASE WHEN VALUES(payment_method) <> '' THEN VALUES(payment_method) ELSE payment_method END,
-                    order_type = VALUES(order_type),
+                    {$modeUpdate} order_type = VALUES(order_type),
                     notes = VALUES(notes),
                     workload_score = VALUES(workload_score),
                     {$displayDateTimeUpdate}"
@@ -763,15 +768,15 @@ function ops_board_sync_website_orders(?string $date = null): array
             // Store only stable POS document identifiers during Sync. The exact
             // PDF is fetched and preserved only when a staff member opens it.
             ops_order_document_sync_metadata($orderId, $order);
+            if ($affected === 1 && $hasFulfilmentMode) {
+                $pdo->prepare('UPDATE ops_orders SET fulfilment_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$orderType, $orderId]);
+            }
             $paymentAllocations = ops_wc_payment_allocations($order);
             if ($paymentAllocations) {
                 $paymentVersion = (string) (($order['date_modified_gmt'] ?? '') ?: ($order['date_modified'] ?? '') ?: date(DATE_ATOM));
                 ops_sync_order_payment_allocations($orderId, $paymentAllocations, ops_wc_payment_source($order), $paymentVersion);
             }
             if ($affected === 1) ops_apply_initial_portal_paid_confirmation($orderId, $order, $customerContact);
-            if (ops_column_exists('ops_orders', 'fulfilment_mode')) {
-                $pdo->prepare('UPDATE ops_orders SET fulfilment_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$orderType, $orderId]);
-            }
 
             if ($affected === 1) {
                 ops_activity_log('order_created', 'order', $orderId, [
@@ -2101,9 +2106,12 @@ try {
         } else {
             array_unshift($params, $value);
             $params = array_merge($params, $ids);
-            $stmt = db()->prepare("UPDATE ops_orders SET {$set}, updated_at = CURRENT_TIMESTAMP WHERE id IN ({$placeholders})");
-            $stmt->execute($params);
-            $changed = $stmt->rowCount();
+            $writeBulk = static function () use ($set, $placeholders, $params): int {
+                $stmt = db()->prepare("UPDATE ops_orders SET {$set}, updated_at = CURRENT_TIMESTAMP WHERE id IN ({$placeholders})");
+                $stmt->execute($params);
+                return $stmt->rowCount();
+            };
+            $changed = $field === 'payment_status' ? ops_write_courier_payments($ids, $writeBulk) : $writeBulk();
         }
 
         foreach ($ids as $id) {

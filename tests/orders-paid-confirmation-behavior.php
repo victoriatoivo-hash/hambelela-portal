@@ -13,6 +13,8 @@ $helper = substr($operations, $helperStart, strpos($operations, 'function ops_ap
 eval($helper);
 
 function expect($condition, $message) { if (!$condition) throw new RuntimeException($message); }
+// The transaction and delivery paths are exercised with MySQL in courier-payments.php.
+function ops_write_courier_payments(array $ids, callable $write) { return $write(); }
 function ops_ensure_order_payment_schema() { return true; }
 function ops_column_exists($table, $column) { return $GLOBALS['storage']; }
 function ops_can_update_order_paid_status() { return $GLOBALS['permission']; }

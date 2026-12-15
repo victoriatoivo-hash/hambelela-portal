@@ -6,6 +6,8 @@ require_once dirname(__DIR__, 2) . '/config.php';
 require_once BASE_PATH . '/shared/auth.php';
 require_once BASE_PATH . '/shared/database.php';
 require_once BASE_PATH . '/shared/notifications.php';
+require_once __DIR__ . '/order-routing.php';
+require_once __DIR__ . '/courier-payments.php';
 require_once BASE_PATH . '/shared/task-floating.php';
 require_once BASE_PATH . '/shared/task-scheduling.php';
 require_once BASE_PATH . '/shared/task-instructions.php';
@@ -270,8 +272,15 @@ function ops_portal_paid_status(array $order): string
 function ops_set_portal_paid_confirmation(int $orderId, bool $confirmed, string $source, ?int $employeeId = null): void
 {
     if (!ops_ensure_order_payment_schema()) throw new RuntimeException('Paid confirmation storage is unavailable.');
-    db()->prepare('UPDATE ops_orders SET portal_paid_confirmed = ?, portal_paid_source = ?, portal_paid_decided_at = UTC_TIMESTAMP(), portal_paid_decided_by_employee_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-        ->execute([$confirmed ? 1 : 0, $source, $employeeId, $orderId]);
+    $write = static function () use ($confirmed, $source, $employeeId, $orderId): void {
+        db()->prepare('UPDATE ops_orders SET portal_paid_confirmed = ?, portal_paid_source = ?, portal_paid_decided_at = UTC_TIMESTAMP(), portal_paid_decided_by_employee_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+            ->execute([$confirmed ? 1 : 0, $source, $employeeId, $orderId]);
+    };
+    if ($source === 'auto_not_confirmed' || $source === 'auto_walk_in') {
+        $write();
+        return;
+    }
+    ops_write_courier_payments([$orderId], $write);
 }
 
 function ops_apply_initial_portal_paid_confirmation(int $orderId, array $wcOrder, ?string $customerContact): void
@@ -283,6 +292,7 @@ function ops_apply_initial_portal_paid_confirmation(int $orderId, array $wcOrder
     $isWalkIn = $normalisedContact === 'walk in customer';
     $allocations = ops_wc_payment_allocations($wcOrder);
     $isConfirmedSwipe = ops_wc_payment_source($wcOrder) === 'pos'
+        && !in_array($wcOrder['status'] ?? '', ['failed','cancelled','refunded'], true)
         && count($allocations) === 1
         && (string) ($allocations[0]['method'] ?? '') === 'card_swipe';
     ops_set_portal_paid_confirmation($orderId, $isWalkIn || $isConfirmedSwipe, $isWalkIn ? 'auto_walk_in' : ($isConfirmedSwipe ? 'auto_pos_card_swipe' : 'auto_not_confirmed'));
@@ -415,7 +425,7 @@ function ops_normalize_fulfilment_mode(?string $value): string
     $value = strtolower(trim((string) $value));
     $value = preg_replace('/[\s-]+/', '_', $value) ?? '';
     if ($value === '') return 'unknown';
-    if (preg_match('/courier|nampost|nam_post|pudo|shipping|\bship\b/', $value)) return 'courier';
+    if (preg_match('/courier|nampost|nam_post|pudo|easy_parcel|jet_x|shipping|\bship\b/', $value)) return 'courier';
     if (preg_match('/local_pickup|pickup|pick_up|collection|collect/', $value)) return 'collection';
     if (preg_match('/delivery|local_delivery|flat_rate/', $value)) return 'delivery';
     return 'unknown';
@@ -423,11 +433,7 @@ function ops_normalize_fulfilment_mode(?string $value): string
 
 function ops_pos_fulfilment_from_order(array $order): array
 {
-    $line = (array) (($order['shipping_lines'][0] ?? null) ?: []);
-    $methodId = trim((string) ($line['method_id'] ?? ''));
-    $methodTitle = trim((string) ($line['method_title'] ?? ''));
-    $raw = trim($methodId . ' ' . $methodTitle);
-    $mode = $raw === '' ? 'collection' : ops_normalize_fulfilment_mode($raw);
+    [$mode, $raw] = ops_checkout_mode($order);
     return ['mode'=>$mode,'label'=>$mode === 'unknown' ? 'Not set' : ucfirst($mode),'source'=>'pos','raw'=>$raw];
 }
 

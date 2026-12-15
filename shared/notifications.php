@@ -437,6 +437,18 @@ function notifications_claim_task_delivery(int $notificationId): bool
     $typeStmt = db()->prepare('SELECT related_type FROM notifications WHERE id=? LIMIT 1');
     $typeStmt->execute([$notificationId]);
     $relatedType = (string)$typeStmt->fetchColumn();
+    if ($relatedType === 'courier_order_paid') {
+        if (!user_has_role('packer', 'packer_production_staff')) return false;
+        $courierMode = notifications_courier_mode_sql();
+        $stmt = db()->prepare("UPDATE notification_recipients nr JOIN notifications n ON n.id=nr.notification_id
+            JOIN ops_orders o ON o.id=n.related_id SET nr.delivered_at=NOW()
+            WHERE nr.notification_id=? AND nr.employee_id=? AND nr.delivered_at IS NULL
+            AND nr.read_at IS NULL AND nr.cleared_at IS NULL AND o.portal_paid_confirmed=1
+            AND o.status NOT IN ('cancelled','canceled','refunded','failed')
+            AND {$courierMode}");
+        $stmt->execute([$notificationId, $employeeId]);
+        return $stmt->rowCount() > 0;
+    }
     if ($relatedType !== 'checklist_task') {
         $stmt = db()->prepare('UPDATE notification_recipients SET delivered_at=NOW() WHERE notification_id=? AND employee_id=? AND delivered_at IS NULL AND read_at IS NULL AND cleared_at IS NULL');
         $stmt->execute([$notificationId,$employeeId]);
@@ -877,6 +889,28 @@ function notifications_for_current_user(int $limit = 10): array
     }
 }
 
+function notifications_courier_mode_sql(): string
+{
+    return "COALESCE(NULLIF(o.fulfilment_mode,''),o.order_type) REGEXP 'courier|nampost|nam_post|pudo|easy_parcel|jet_x|shipping'";
+}
+
+/** Separate from the five latest items so batch payments and offline staff are covered. */
+function notifications_courier_payments(int $employeeId): array
+{
+    if (!user_has_role('packer', 'packer_production_staff')) return [];
+    $courierMode = notifications_courier_mode_sql();
+    $stmt = db()->prepare("SELECT n.id, n.title, n.message, n.related_type, n.related_id, n.action_link, n.module
+        FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id
+        JOIN ops_orders o ON o.id=n.related_id
+        WHERE nr.employee_id=? AND n.related_type='courier_order_paid'
+        AND nr.read_at IS NULL AND nr.cleared_at IS NULL AND nr.delivered_at IS NULL
+        AND o.portal_paid_confirmed=1 AND o.status NOT IN ('cancelled','canceled','refunded','failed')
+        AND {$courierMode}
+        ORDER BY n.id LIMIT 10");
+    $stmt->execute([$employeeId]);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
 function notifications_summary_for_current_user(int $limit = 5): array
 {
     $employeeId = notifications_current_employee_id();
@@ -923,7 +957,8 @@ function notifications_summary_for_current_user(int $limit = 5): array
         $rows = $stmt->fetchAll();
         $stmt->closeCursor();
 
-        return ['unread_count' => $unread, 'latest' => $rows, 'preferences' => notifications_preferences($employeeId)];
+        return ['unread_count' => $unread, 'latest' => $rows, 'preferences' => notifications_preferences($employeeId),
+            'courier_payments' => notifications_courier_payments($employeeId)];
     } catch (Throwable $e) {
         return ['unread_count' => 0, 'latest' => [], 'preferences' => notifications_preferences($employeeId)];
     }

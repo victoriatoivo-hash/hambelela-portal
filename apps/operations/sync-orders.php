@@ -154,6 +154,11 @@ if ($ready && $hasWooColumns && $_SERVER['REQUEST_METHOD'] === 'POST') {
         $displayDateTimeColumn = ops_order_display_datetime_update_column();
         $displayDateTimeInsertColumn = $displayDateTimeColumn !== 'created_at' ? ', ' . $displayDateTimeColumn : '';
         $displayDateTimeInsertValue = $displayDateTimeColumn !== 'created_at' ? ', ?' : '';
+        // Keep an explicit staff correction when the website refreshes an order.
+        $hasFulfilmentMode = ops_column_exists('ops_orders', 'fulfilment_mode');
+        $modeUpdate = $hasFulfilmentMode
+            ? "fulfilment_mode = CASE WHEN NULLIF(fulfilment_mode, '') IS NULL OR fulfilment_mode = order_type THEN VALUES(order_type) ELSE fulfilment_mode END,"
+            : '';
         $displayDateTimeUpdate = $displayDateTimeColumn . ' = VALUES(' . $displayDateTimeColumn . ')';
         ops_ensure_order_payment_schema();
         $pdo->beginTransaction();
@@ -180,7 +185,7 @@ if ($ready && $hasWooColumns && $_SERVER['REQUEST_METHOD'] === 'POST') {
                 customer_name = VALUES(customer_name),
                 customer_contact = VALUES(customer_contact),
                 payment_method = CASE WHEN VALUES(payment_method) <> '' THEN VALUES(payment_method) ELSE payment_method END{$amountUpdates}{$breakdownUpdates},
-                order_type = VALUES(order_type),
+                {$modeUpdate} order_type = VALUES(order_type),
                 notes = VALUES(notes),
                 workload_score = VALUES(workload_score),
                 {$displayDateTimeUpdate},
@@ -271,15 +276,15 @@ if ($ready && $hasWooColumns && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $orderIdStmt = $pdo->query('SELECT id FROM ops_orders WHERE woo_order_id = ' . $wooOrderId);
             $orderId = (int) $orderIdStmt->fetchColumn();
             $orderIdStmt->closeCursor();
+            if ($affected === 1 && $hasFulfilmentMode) {
+                $pdo->prepare('UPDATE ops_orders SET fulfilment_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$orderType, $orderId]);
+            }
             $paymentAllocations = ops_wc_payment_allocations($order);
             if ($paymentAllocations) {
                 $paymentVersion = (string) (($order['date_modified_gmt'] ?? '') ?: ($order['date_modified'] ?? '') ?: date(DATE_ATOM));
                 ops_sync_order_payment_allocations($orderId, $paymentAllocations, ops_wc_payment_source($order), $paymentVersion);
             }
             if ($affected === 1) ops_apply_initial_portal_paid_confirmation($orderId, $order, $customerContact);
-            if (ops_column_exists('ops_orders', 'fulfilment_mode')) {
-                $pdo->prepare('UPDATE ops_orders SET fulfilment_mode = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')->execute([$orderType, $orderId]);
-            }
 
             if ($affected === 1) {
                 ops_activity_log('order_created', 'order', $orderId, [

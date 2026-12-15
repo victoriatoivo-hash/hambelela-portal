@@ -117,7 +117,7 @@
   let paidMutationRevision = 0;
   const packerUpdatesInProgress = new Set();
   const boardState = {
-    search: '',
+    search: (new URLSearchParams(window.location.search).get('courier_order') || '').slice(0, 100),
     person: '',
     mode: '',
     payment: '',
