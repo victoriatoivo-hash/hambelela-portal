@@ -659,9 +659,116 @@ window.addEventListener('DOMContentLoaded', () => {
       return container;
     };
 
-    const courierQueued = new Set();
+    // Keep the server's unread list authoritative until the packer responds.
+    // A browser lock prevents two tabs from opening the same list together.
+    const courierPayments = (() => {
+      const acknowledged = new Set();
+      let pending = [];
+      let active = null;
+      let busy = false;
+      let leaving = false;
+
+      async function openNext() {
+        if (!pending.length || leaving || document.hidden || document.querySelector('dialog[open]')) return;
+        const gate = window.PortalNoticeGate;
+        if (gate && !gate.acquire('courier')) return;
+        const item = pending[0];
+        const dialog = document.createElement('dialog');
+        try {
+          dialog.className = 'hb-portal-notice hb-notice-modal';
+          dialog.dataset.module = 'packing';
+          dialog.dataset.courierPayment = String(item.id);
+          dialog.setAttribute('aria-labelledby', 'courier-paid-heading');
+          dialog.setAttribute('aria-describedby', 'courier-paid-message');
+          dialog.innerHTML = `
+            <div class="task-popup-header">
+              <span class="task-popup-icon" aria-hidden="true">${window.PortalNotificationUI?.icon('packing') || '✓'}</span>
+              <div class="task-popup-heading">
+                <span class="task-popup-eyebrow">Packing</span>
+                <h2 id="courier-paid-heading">Courier order paid</h2>
+              </div>
+            </div>
+            <div id="courier-paid-message" class="task-popup-preview"></div>
+            <p role="alert" hidden></p>
+            <div class="portal-toast-actions">
+              <button type="button" class="hb-notice-primary" data-toast-courier>View order</button>
+              <button type="button" data-toast-read>Got it</button>
+            </div>`;
+          dialog.querySelector('#courier-paid-message').textContent = item.message;
+          dialog.addEventListener('cancel', event => event.preventDefault());
+          const buttons = dialog.querySelectorAll('button');
+          const error = dialog.querySelector('[role="alert"]');
+          let saving = false;
+          async function acknowledge(view) {
+            if (saving) return;
+            saving = true;
+            error.hidden = true;
+            buttons.forEach(button => { button.disabled = true; });
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            try {
+              const response = await fetch(apiUrl, {
+                method: 'POST', credentials: 'same-origin', signal: controller.signal,
+                body: new URLSearchParams({action:'notification_viewed', notification_id:String(item.id)})
+              });
+              if (!response.ok || !(await response.json()).ok) throw new Error();
+              if (!dialog.open) return;
+              acknowledged.add(Number(item.id));
+              pending = pending.filter(row => Number(row.id) !== Number(item.id));
+              if (view) {
+                window.location.assign(item.action_link);
+                leaving = true;
+              }
+              dialog.close();
+            } catch {
+              saving = false;
+              buttons.forEach(button => { button.disabled = false; });
+              error.textContent = 'Could not save your response. Please try again.';
+              error.hidden = false;
+            } finally {
+              clearTimeout(timer);
+            }
+          }
+          buttons[0].addEventListener('click', () => acknowledge(true));
+          buttons[1].addEventListener('click', () => acknowledge(false));
+          document.body.append(dialog);
+          active = dialog;
+          dialog.showModal();
+          await new Promise(resolve => dialog.addEventListener('close', resolve, {once:true}));
+          return true;
+        } finally {
+          active = null;
+          dialog.remove();
+          gate?.release('courier');
+        }
+      }
+
+      async function drain() {
+        if (busy || !pending.length || leaving || document.hidden) return;
+        busy = true;
+        try {
+          const closed = navigator.locks
+            ? await navigator.locks.request('courier-payments-' + portalUser.id, {ifAvailable:true}, lock => lock && openNext())
+            : await openNext();
+          if (closed && pending.length && !leaving) window.setTimeout(drain, 0);
+        } finally {
+          busy = false;
+        }
+      }
+
+      window.addEventListener('portal:notice-closed', drain);
+      window.addEventListener('pagehide', () => { leaving = true; pending = []; active?.close(); });
+      window.addEventListener('pageshow', () => { leaving = false; });
+      return items => {
+        if (!Array.isArray(items)) return;
+        pending = items.filter(item => Number(item.id) > 0 && !acknowledged.has(Number(item.id)));
+        // A reversal or an acknowledgement elsewhere invalidates the notice.
+        if (active && !pending.some(item => String(item.id) === active.dataset.courierPayment)) active.close();
+        void drain();
+      };
+    })();
+
     const showPortalToast = async (notification) => {
-      const isCourierPayment = notification.related_type === 'courier_order_paid';
       const isTask = notification.related_type === 'checklist_task' && Number(notification.related_id || 0) > 0;
       const isLoanAgreement = String(notification.related_type || '').startsWith('loan_agreement_');
       let claimed = false;
@@ -669,13 +776,12 @@ window.addEventListener('DOMContentLoaded', () => {
         const claimResponse = await fetch(apiUrl, {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams({action:'notification_claim', notification_id:String(notification.id)})});
         claimed = Boolean((await claimResponse.json()).claimed);
       } catch (_) { claimed = false; }
-      if (isCourierPayment) courierQueued.delete(Number(notification.id));
       if (!claimed) return;
       const container = ensureToastContainer();
       const toast = document.createElement('div');
       toast.className = 'portal-toast';
       const state = notification.deadline_state && notification.deadline_state !== 'normal' ? notification.deadline_state : (notification.priority === 'urgent' ? 'urgent' : 'normal');
-      const stateLabel = isCourierPayment ? 'Packing' : isLoanAgreement ? 'Loan Agreement' : (({due_today:'Due Today', overdue:'Overdue', upcoming:'Upcoming', urgent:'Urgent', normal:'Task'})[state] || 'Task');
+      const stateLabel = isLoanAgreement ? 'Loan Agreement' : (({due_today:'Due Today', overdue:'Overdue', upcoming:'Upcoming', urgent:'Urgent', normal:'Task'})[state] || 'Task');
       const stateIcon = isLoanAgreement ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M6 3h9l3 3v15H6zM14 3v4h4M9 12h6M9 16h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>' : (({due_today:'◷', overdue:'⚠', upcoming:'◷', urgent:'!', normal:'✓'})[state] || '•');
       if (isLoanAgreement) toast.classList.add('portal-notification--hr');
       toast.dataset.deadlineState = state;
@@ -687,7 +793,6 @@ window.addEventListener('DOMContentLoaded', () => {
         <p class="portal-toast-message">${escapeHtml(notification.message || '')}</p>
         ${notification.assigned_name ? `<span class="portal-toast-assignee">Assigned to ${escapeHtml(notification.assigned_name)}</span>` : ''}
         ${notification.due_at ? `<span class="portal-toast-due">Due ${escapeHtml(notification.due_at)}</span>` : ''}`;
-      if (isCourierPayment) toast.insertAdjacentHTML('beforeend', '<div class="portal-toast-actions"><button type="button" data-toast-courier>View order</button><button type="button" data-toast-read>Got it</button></div>');
       if (isTask) toast.insertAdjacentHTML('beforeend', '<div class="portal-toast-actions"><select data-toast-snooze aria-label="Snooze reminder"><option value="">Snooze</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="tomorrow">Tomorrow</option></select><button type="button" data-toast-read>Mark Read</button><button type="button" data-toast-view>View Task</button></div>');
       if (isLoanAgreement) toast.insertAdjacentHTML('beforeend', `<div class="portal-toast-actions"><button type="button" class="portal-toast-hr-action" data-toast-loan>${notification.related_type === 'loan_agreement_owner_signature' ? 'Review &amp; Sign' : (notification.related_type === 'loan_agreement_completed' ? 'View Agreement' : 'Review Agreement')}</button></div>`);
       const markState = (state) => fetch(apiUrl, { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams({action:`notification_${state}`, notification_id:String(notification.id)}) }).catch(() => {});
@@ -699,10 +804,6 @@ window.addEventListener('DOMContentLoaded', () => {
 
       toast.querySelector('.portal-toast-close')?.addEventListener('click', () => { if (!isLoanAgreement) markState('dismissed'); close(); });
       toast.querySelector('[data-toast-dismiss]')?.addEventListener('click', () => { markState('dismissed'); close(); });
-      toast.querySelector('[data-toast-courier]')?.addEventListener('click', async () => {
-        await markState('viewed');
-        window.location.assign(notification.action_link);
-      });
       toast.querySelector('[data-toast-read]')?.addEventListener('click', () => { markState('viewed'); close(); });
       toast.querySelector('[data-toast-snooze]')?.addEventListener('change', async (event) => {
         if (!event.target.value) return;
@@ -723,7 +824,7 @@ window.addEventListener('DOMContentLoaded', () => {
         desktop.onclick = () => { window.focus(); window.location.assign(notification.action_link); desktop.close(); };
       }
       if (isTask) window.dispatchEvent(new CustomEvent('portal:task-update', { detail: notification }));
-      window.setTimeout(close, isCourierPayment ? 15000 : 5000);
+      window.setTimeout(close, 5000);
     };
 
     const updateSidebarNotificationBadges = (unreadCount) => {
@@ -788,12 +889,7 @@ window.addEventListener('DOMContentLoaded', () => {
         window.updatePackingListUnreadCount(data.packing_list_unread_count || 0);
         taskReminderSound.configure(data.preferences || {});
 
-        for (const notification of data.courier_payments || []) {
-          const id = Number(notification.id);
-          if (!id || courierQueued.has(id) || courierQueued.size >= 10) continue;
-          courierQueued.add(id);
-          showPortalToast(notification);
-        }
+        courierPayments(data.courier_payments);
         const latest = Array.isArray(data.latest) ? data.latest : [];
         const latestIds = latest.map((notification) => Number(notification.id || 0)).filter(Boolean);
         const maxLatestId = latestIds.length ? Math.max(...latestIds) : lastSeenLatestId;
