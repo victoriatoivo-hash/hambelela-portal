@@ -1,0 +1,63 @@
+<?php
+declare(strict_types=1);
+// Single-purpose HR maintenance. No caller-selected IDs, keys or scores.
+ini_set('display_errors','0');
+header('Cache-Control: no-store');
+header('Content-Type: application/json');
+if ($_SERVER['REQUEST_METHOD']!=='POST' || !is_string($_POST['proof']??null) ||
+    time()>filemtime(__FILE__)+150 || !hash_equals('__PROOF__',hash('sha256',$_POST['proof']))) {
+    http_response_code(403);exit;
+}
+try {
+    require __DIR__.'/apps/hr-portal/config.php';
+    $db=db();
+    $db->exec("SET TRANSACTION READ ONLY");
+    $db->beginTransaction();
+    $query=static function(string $sql,array $params=[]) use ($db) {
+        $stmt=$db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt;
+    };
+    $quiz=$query("SELECT id,title,content,publish_at,withdrawn_at FROM hr_board_notices WHERE id=3 AND kind='Quiz'")->fetch(PDO::FETCH_ASSOC);
+    $now=(new DateTimeImmutable('now',new DateTimeZone('Africa/Windhoek')))->format('Y-m-d H:i:s');
+    if (!$quiz || hash('sha256',$quiz['title'])!=='8f10dd3fcedf47b76cc2168023f981034807b50de1bef7bf2b39f32ee53b9340' ||
+        $quiz['withdrawn_at']!==null || $now<$quiz['publish_at'] || $now>='2026-12-17 00:00:00') throw new RuntimeException('scope');
+    $content=json_decode($quiz['content'],true,512,JSON_THROW_ON_ERROR);
+    if ($content['seconds']!==360 || $content['limit']!==1 || $content['previousId']!==2 ||
+        count($content['questions'])!==10 || count($content['reflections'])!==2) throw new RuntimeException('settings');
+    $question=$content['questions'][5];
+    $released=(bool)$query('SELECT 1 FROM hr_board_quiz_reveals WHERE quiz_id=3')->fetchColumn();
+    $read=static fn()=>$query('SELECT employee_id,attempts,completed_at FROM hr_board_recipients WHERE notice_id=3 ORDER BY employee_id')->fetchAll(PDO::FETCH_ASSOC);
+    $rows=$read();
+    if (count($rows)!==4) throw new RuntimeException('scope');
+    $submitted=0;
+    $running=0;
+    foreach($rows as $row){
+        $tries=json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR);
+        if (!$tries) continue;
+        if (end($tries)['submittedMs']>microtime(true)*1000) ++$running;
+        else ++$submitted;
+    }
+    $summary=['released'=>$released,'finished'=>$submitted,'running'=>$running,'fingerprint'=>hash('sha256',$quiz['content']),
+        'prompt'=>$question['title'],'options'=>$question['options'],'key'=>$question['correct']];
+    if (!openssl_public_encrypt(json_encode($summary,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$sealed,'-----BEGIN PUBLIC KEY-----
+MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAkhhMDEKYF8QGPQAEXEH9
+QydSJzf4NDNvt5i02w6McUAyf27MfQ7ibwwLaswpWyJUsimA9gPgUBTEpEWyuH0+
+0DrvQZ99hlOJ7RgyfhARzLmi0eKsvFGr6VdtUvpD5lfyEhKcI1JWWYSp9j54qtGl
+f7YOVE35rOaIg+F/jGkWJDhhkin03tBk1NWAEreT9sbnY45dLW8l6PNRXecQojuh
+mL6jxlU47VqduYvvRifLsUdQAhdODv4yTkuBqkBePTsi22yGw0TfqUEf4nIPE5qi
+3XJyFaIsddTHthOe5xZCaedcjEhWS204yrvypzqRe0EgSF9Nxb/8l+KtiWNn0jdC
+bkae8eZVoA5/Sq925eaYOc69fRcn1zuksoOQ2wWLlRrJxyTT9UhODVGTq8m8b4qq
+TRQjxm7n9eEIJssAcvJ5Bd0kpz9daRnoZKhZR7wt175e8fVH1giErKT1l7edhNc8
+eXY7q/V0ZaSNrzjGiG3EF1BeZ39ne/qKe5FiTd72avuSQr5US7RFD8omEfiFUSDz
+swrtVazZ5Db4BZeP5UIKSwpsr/eZb3b9m4o9zRwWrPxOeRpf4x7t46ldi1C+ekDy
+zIk03yWEGeeWp9PhorlSdRyIOLo0tmE0Lu1ioit+/rrDXpOYpuoveT65M/46Wp1X
+74t4dEeOcGSsHE8ORje9JQUCAwEAAQ==
+-----END PUBLIC KEY-----',OPENSSL_PKCS1_OAEP_PADDING))
+        throw new RuntimeException('seal');
+    $db->commit();
+    echo json_encode(['result'=>'verified','delivery'=>base64_encode($sealed)]);
+} catch (Throwable $e) {
+    if (isset($db) && $db->inTransaction()) $db->rollBack();
+    echo json_encode(['result'=>'failed','line'=>$e->getLine()]);
+}
