@@ -31,7 +31,7 @@ try {
         AND NOT EXISTS(SELECT 1 FROM employee_user_links other WHERE other.portal_user_id=l.portal_user_id
             AND other.active=1 AND other.hr_employee_id<>l.hr_employee_id)");
     $stats=['time'=>substr($now,11),'assigned'=>count($people),'pending'=>0,'running'=>0,'finished'=>0,
-        'pendingWithPortal'=>0,'pendingWithLink'=>0,'withPortal'=>0,'queued'=>0,'shown'=>0,'opened'=>0,'alerts'=>0];
+        'pendingWithPortal'=>0,'pendingWithLink'=>0,'withPortal'=>0,'queued'=>0,'shown'=>0,'opened'=>0];
     $rawLink=db()->prepare("SELECT COUNT(*) FROM employee_user_links WHERE active=1 AND hr_employee_id=?");
     foreach ($people as $row) {
         $link->execute([$row['employee_id']]);
@@ -42,12 +42,9 @@ try {
         $stats['pending']++;
         $rawLink->execute([$row['employee_id']]);
         if ($rawLink->fetchColumn()) $stats['pendingWithLink']++;
+        $rawLink->closeCursor();
         if (count($mapped)===1) $stats['pendingWithPortal']++;
     }
-    $alerts=db()->query("SELECT COUNT(*) AS alerts
-        FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id
-        WHERE n.deduplication_key='hr_board_quiz_2_reminder_20261216'")->fetch(PDO::FETCH_ASSOC);
-    foreach ($alerts as $k=>$v) $stats[$k]=(int)$v;
     $counts=$hrDb->query("SELECT COUNT(reminder_at) queued,COUNT(shown_at) shown,COUNT(opened_at) opened
         FROM hr_board_quiz_activity WHERE notice_id=2")->fetch();
     foreach ($counts as $k=>$v) $stats[$k]=(int)$v;

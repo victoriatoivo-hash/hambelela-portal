@@ -35,32 +35,7 @@ def release(ftp):
             result=subprocess.run(['php','-l'],input=b,capture_output=True)
             if result.returncode:raise RuntimeError('PHP lint failed '+p)
     print('Verified all production baselines and syntax',flush=True)
-    with zipfile.ZipFile('hr-notice-backup.zip','w',zipfile.ZIP_DEFLATED) as z:
-        for p in HOOKS:z.writestr(p,before[p])
-        z.writestr('new-files.txt','\n'.join(NEW))
-    touched=[]
-    try:
-        for path,new in wanted.items():
-            if before[path]==new:continue
-            touched.append(path)
-            replace(ftp,path,before[path],new)
-            if read(ftp,path)!=new:raise RuntimeError('Readback failed '+path)
-            print('Verified',path,digest(new),flush=True)
-        check_http(wanted)
-    except Exception:
-        failed=[]
-        for path in reversed(touched):
-            try:
-                current=read(ftp,path)
-                if current==before[path]:continue
-                if current!=wanted[path]:raise RuntimeError('Concurrent edit')
-                replace(ftp,path,current,before[path])
-                if read(ftp,path)!=before[path]:raise RuntimeError('Restore failed')
-            except Exception: failed.append(path)
-        if failed:raise RuntimeError('Rollback needs review: '+', '.join(failed))
-        print('Restored prior files')
-        raise
-    print('Verified timed quiz upgrade',flush=True)
+    if before!=wanted:raise RuntimeError('Not the same HR code')
     runpy.run_path('scripts/hr-invite.py')['deliver'](ftp,'verify')
 
 if __name__=='__main__':
