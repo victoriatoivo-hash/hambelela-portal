@@ -185,6 +185,7 @@ final class HrNoticeBoard
             $action=$in['action']??'';
             $now=self::now();
             if ($this->admin && $action==='create') $this->create($in,$now);
+            elseif ($this->admin && $action==='reveal') $this->revealQuiz($in);
             elseif ($this->admin && in_array($action,['draft','release_draft'],true)) $this->editDraft($in,$now);
             elseif (!$this->admin && in_array($action,['start','answer','finish','reflect'],true)) $this->timedChange($in);
             elseif (!$this->admin && $action==='respond') $this->respond($in,$now);
@@ -250,9 +251,22 @@ final class HrNoticeBoard
             if ($this->admin) $items[$id]['people'][]=['employeeId'=>(int)$row['employee_id'],'name'=>$row['name']?:'Former employee']+$response;
             else $items[$id]+=$response;
         }
+        // Link only announcements already visible to this user to the original quiz.
+        foreach ($items as $item) {
+            $quizId=$item['quizResult']['quizId']??null;
+            if ($quizId && isset($items[$quizId]) && ($this->admin || !empty($items[$quizId]['done'])))
+                $items[$quizId]['publishedResult']=$item['quizResult'];
+        }
+        if ($this->admin) {
+            foreach ($this->query('SELECT quiz_id,announcement_id FROM hr_board_quiz_reveals') as $link) {
+                if (isset($items[$link['quiz_id']])) $items[$link['quiz_id']]['announcementId']=(int)$link['announcement_id'];
+            }
+        }
         if ($this->admin) foreach ($items as $id=>$item) {
             if (empty($item['seconds'])) continue;
             $items[$id]['standings']=self::standings($item['people']);
+            if (!$item['scheduled'] && empty($item['announcementId']) && $items[$id]['standings']['complete'])
+                $items[$id]['review']=self::reviewHash($item['questions'],$item['people']);
             // The HR dashboard needs counts only, never a named feedback report.
             foreach ($item['people'] as $index=>$person) {
                 foreach ($person['responses']??[] as $k=>$choice) {

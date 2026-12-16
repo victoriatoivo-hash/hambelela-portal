@@ -9,7 +9,7 @@ if(!host || host.shadowRoot)return
 if(popup)document.body.append(host)
 // Isolate the HR typography and controls from both application shells.
 const root=host.attachShadow({mode:'open'})
-root.innerHTML=`<link rel="stylesheet" href="${new URL('notice-board.css',script.src).href}?v=timed2">
+root.innerHTML=`<link rel="stylesheet" href="${new URL('notice-board.css',script.src).href}?v=results1">
 <svg style="position:absolute;width:0;height:0" aria-hidden="true"><symbol id="iMegaphone" viewBox="0 0 24 24"><path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14"/><path d="M8 6v8"/></symbol><symbol id="iX" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="iPlus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol><symbol id="iUsers" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol><symbol id="iChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="iEye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="iClipboardCheck" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></symbol><symbol id="iListChecks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol><symbol id="iMessageSquare" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol><symbol id="iLockKeyhole" viewBox="0 0 24 24"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></symbol><symbol id="iChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="iChevronLeft" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol><symbol id="iArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol><symbol id="iCheck" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="iClock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol><symbol id="iCalendarClock" viewBox="0 0 24 24"><path d="M16 2v3"/><path d="M17 15.5v1.7l1 .625"/><path d="M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935"/><path d="M3 9h9.873"/><path d="M8 2v3"/><circle cx="17" cy="17" r="5"/></symbol></svg><div id="boardContent"></div><dialog id="layer" aria-labelledby="dialogTitle"><div id="panel" class="panel"></div></dialog>
 <template id="art">
 <svg viewBox="0 0 184 100" class="leaves" aria-hidden="true">
@@ -99,12 +99,57 @@ function answerKey(n){
  ${n.questions.map((q,i)=>`<div class="answer"><b>${i+1}. ${safe(q.title)}</b><p>${q.correct==null?'Pending verification':safe(q.options[q.correct])}</p>${q.note?`<small>${safe(q.note)}</small>`:''}</div>`).join('')}
  ${(n.reflections||[]).map((q,i)=>`<p class="mini">${n.questions.length+i+1}. ${safe(q.title)} · Optional, unscored</p>`).join('')}</details>`
 }
+function publicResult(result,expanded=false){
+ if(!result)return ''
+ return `<details class="quizKey" ${expanded?'open':''}><summary>Winner and correct answers</summary>
+ <div class="deadline">Winner · ${safe(result.winner)}</div>${result.answers.map((q,i)=>
+  `<div class="answer"><b>${i+1}. ${safe(q.question)}</b><p>${safe(q.answer)}</p></div>`).join('')}</details>`
+}
+function revealControls(n){
+ if(n.announcementId)return `<p class="mini">${n.publishedResult?'Results published · '+safe(n.publishedResult.winner):'Results announcement withdrawn'}</p>`
+ if(n.scheduled)return ''
+ if(!n.review)return `<div class="between"><p class="mini">Results stay private until everyone finishes and you confirm.</p><button type="button" class="textlink" data-do="refresh">Refresh results</button></div>`
+ return `<button type="button" class="btn primary" data-do="reviewWinner" data-id="${n.id}">Confirm Winner &amp; Reveal Answers</button>`
+}
+function reviewWinner(n){
+ mode='reviewWinner'
+ const s=n.standings
+ const tied=s.exactTie
+ const choose=tied?`<label>Exact tie · Choose the winner<select required name="winner"><option value="">Select a tied employee</option>
+  ${s.leaders.map((name,i)=>`<option value="${s.leaderIds[i]}">${safe(name)}</option>`).join('')}</select></label>`:
+  `<input type="hidden" name="winner" value="${s.leaderIds[0]}">`
+ openPanel(`<form id="revealForm"><div class="note stack"><h2>Review quiz results</h2>
+  <b>${safe(n.title)}</b>${choose}<div id="winnerPreview"></div>
+  <p class="copy">This will announce the winner’s name and all ${n.questions.length} correct answers to the ${n.people.length} quiz participants. Scores, times and rankings stay private.</p>
+  <details><summary>Review correct answers</summary>${n.questions.map((q,i)=>`<div class="answer"><b>${i+1}. ${safe(q.title)}</b><p>${safe(q.options[q.correct])}</p></div>`).join('')}</details>
+  <label class="choice"><input type="checkbox" required name="approve">I confirm the winner and approve sharing these answers.</label></div>
+  <div class="controls"><button type="button" class="btn" data-do="close">Cancel</button><button class="btn primary" disabled>Publish results</button></div></form>`)
+ const form=$('#revealForm'),{winner,approve}=form.elements,submit=form.querySelector('.primary')
+ function update(){
+  const person=n.people.find(p=>p.employeeId===Number(winner.value))
+  const best=person?.tries.slice().sort((a,b)=>b.right-a.right||a.elapsedMs-b.elapsedMs)[0]
+  $('#winnerPreview').innerHTML=best?`<div class="answer"><b>Winner · ${safe(person.name)}</b><p>${best.right}/${n.questions.length} · ${elapsed(best.elapsedMs)}</p></div>`:''
+  submit.disabled=!best||!approve.checked
+ }
+ winner.onchange=()=>{approve.checked=false;update()}
+ approve.onchange=update
+ update()
+ form.onsubmit=async e=>{
+  e.preventDefault()
+  if(busy||submit.disabled||!approve.checked||!winner.value)return
+  submit.disabled=true
+  if(await request({action:'reveal',id:n.id,review:n.review,winnerId:Number(winner.value),confirmed:true})){
+   closePanel();flash='Winner and correct answers published to quiz participants.';render()
+   host.scrollIntoView({block:'start'})
+  }else update()
+ }
+}
 function contest(n){
  const s=n.standings
  const label=s.exactTie?'Exact tie · HR decision required':s.complete?'Winner':'Currently leading'
- const head=s.leaders.length?`<div class="answer"><b>${label}</b><p>${s.leaders.map(safe).join(' · ')}</p></div>`:''
+ const head=s.leaders.length&&!n.announcementId?`<div class="answer"><b>${label}</b><p>${s.leaders.map(safe).join(' · ')}</p></div>`:''
  return `<div class="deadline">${n.questions.length} questions · ${duration(n.seconds)} per attempt · Highest score, then fastest time</div>
- ${head}${n.adminNote?`<p class="mini">${safe(n.adminNote)}</p>`:''}${answerKey(n)}${n.reflections?.length?`<details><summary>Optional feedback</summary>
+ ${head}${revealControls(n)}${n.adminNote?`<p class="mini">${safe(n.adminNote)}</p>`:''}${answerKey(n)}${n.reflections?.length?`<details><summary>Optional feedback</summary>
  ${n.reflections.map((q,k)=>`<div class="answer"><b>${safe(q.title)}</b>${q.options.map((o,i)=>`<p>${safe(o)} · ${n.feedback?.[k]?.[i]||0}</p>`).join('')}</div>`).join('')}</details>`:''}`
 }
 function draftCards(){
@@ -142,7 +187,7 @@ function board(){
  const count=n.people.filter(r=>r.done).length
  return `<article class="card"><div class="between">${badge(n)} <small>${future(n)?'Upcoming · ':''}${when(n.release)} CAT</small></div>
  <h2>${safe(n.title)}</h2><div class="meta"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iUsers"/></svg> ${safe(n.audience)} · ${n.people.length} assigned${n.due?' · Due '+due(n):''}</div>
- <p class="copy">${safe(n.body)}</p>${n.seconds?contest(n):n.kind==='Quiz'?answerKey(n):''}<details><summary><span class="progress"><span style="width:${count/n.people.length*100}%"></span></span>${count} of ${n.people.length} ${n.kind==='Task'?'completed':n.kind==='Announcement'?'acknowledged':'responded'} <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iChevronDown"/></svg></summary>
+ <p class="copy">${safe(n.body)}</p>${n.seconds?contest(n):n.kind==='Quiz'?answerKey(n):publicResult(n.quizResult)}<details><summary><span class="progress"><span style="width:${count/n.people.length*100}%"></span></span>${count} of ${n.people.length} ${n.kind==='Task'?'completed':n.kind==='Announcement'?'acknowledged':'responded'} <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iChevronDown"/></svg></summary>
  ${n.people.map(r=>`<div class="person between"><b>${safe(r.name)}</b><span class="${r.done?'badge':'muted'}">${future(n)?'Scheduled':safe(result(n,r))} ${latest(r)?' · '+when(latest(r).at):''}</span></div>`).join('')}</details>
  <div class="between" style="margin-top:14px"><button data-do="preview" data-id="${i}" class="textlink"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iEye"/></svg> Preview notice</button><button class="textlink" data-do="withdraw" data-id="${i}">Withdraw</button></div>
  ${future(n)?`<button class="btn" data-do="publish" data-id="${i}">Publish now</button>`:''}</article>`
@@ -168,7 +213,7 @@ function noticePanel(groups){
  ${groups[tab].map(n=>{
  const [kind,icon,label]=types[n.kind]
  let line=tab===1?'Opens '+when(n.release):tab===2?when(n.done):n.due?(iso(n.due)<dateAt()?'Overdue · ':'Due ')+due(n):'Posted '+when(n.release)
- if(n.running)line='Resume quiz · Timer running';else if(n.reflections?.length)line='Optional questions available';else if(!tab&&n.kind==="Quiz"&&n.tries?.length)line+=' · '+(n.limit-n.tries.length)+' left'
+ if(n.publishedResult)line='Winner and answers available';else if(n.running)line='Resume quiz · Timer running';else if(n.reflections?.length)line='Optional questions available';else if(!tab&&n.kind==="Quiz"&&n.tries?.length)line+=' · '+(n.limit-n.tries.length)+' left'
  return `<button class="notice-row ${kind}" data-do="read" data-id="${data.indexOf(n)}"><span class="icon">${icon}</span><span><small class="tag">${tab===2?safe(result(n)):label}</small><b>${safe(n.title)}</b><small>${line}</small></span>${tab===1?'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iLockKeyhole"/></svg>':'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iChevronRight"/></svg>'}</button>`
  }).join('')||`<p style="padding:24px" class="muted">${['No notices need your attention.','No upcoming notices.','Your completed tasks and replies will appear here.'][tab]}</p>`}
 `
@@ -198,7 +243,7 @@ function quizDisplay(n){
  if(n.done&&n.reflections){
   openPanel(`<form id="reflection"><div class="note">${badge(n)}<h2>${n.reflections.length===2?'Two optional questions':'Optional feedback'}</h2>${score}
    <p class="copy">Your score and finish time are saved. These answers are untimed and do not count towards the prize or your HR performance.</p>
-   ${n.reflections.map((q,i)=>pick(`${n.count+i+1}. ${q.title}`,q.options,i,false)).join('')}
+   ${publicResult(n.publishedResult)}${n.reflections.map((q,i)=>pick(`${n.count+i+1}. ${q.title}`,q.options,i,false)).join('')}
    </div><div class="controls"><button type="button" class="btn" id="skip">Skip</button><button class="btn primary">Save responses</button></div></form>`)
   const send=async skip=>{
    const answers=new FormData($('#reflection'))
@@ -210,7 +255,7 @@ function quizDisplay(n){
   return
  }
  openPanel(`<div class="note">${badge(n)}<h2>${safe(n.title)}</h2><p class="copy">${safe(n.body)}</p>${score}
-  ${n.done?'':`<div class="deadline">${n.count} questions · ${duration(n.seconds)} · ${n.limit-version} attempt${n.limit-version===1?'':'s'} left</div>
+  ${publicResult(n.publishedResult)}${n.done?'':`<div class="deadline">${n.count} questions · ${duration(n.seconds)} · ${n.limit-version} attempt${n.limit-version===1?'':'s'} left</div>
   <p class="mini">The timer keeps running if you leave. Saved answers submit automatically when time runs out. Blank answers earn no points.</p>`}
   </div><div class="controls"><button class="btn" data-do="close">${n.done?'Close':'Later'}</button>
   ${n.done?'':'<button class="btn primary" id="begin">Start Quiz</button>'}</div>`)
@@ -301,6 +346,7 @@ function display(){
  const controls=mode==='employee'?'<button type="button" data-do="later" class="btn">Remind me later</button><button type="button" class="btn primary" data-do="openhr">Open in HR <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iArrowRight"/></svg></button>':preview?'<button type="button" data-do="close" class="btn">Back to HR</button>':done?'<button type="button" data-do="close" class="btn">Close</button>':`<button type="button" data-do="later" class="btn">Later</button><button class="btn primary" data-do="done"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iCheck"/></svg> ${{Choice:'Send response',Quiz:'Submit quiz',Announcement:'Acknowledge',Task:'Mark as done'}[n.kind]}</button>`
  let details=''
  if(done)details=`<div class="answer"><b>${n.kind==='Choice'?'You selected · ':''}${safe(result(n))}</b><p>${done}</p></div>`
+ if(n.quizResult)details+=publicResult(n.quizResult,true)
  if(mode!=='employee'&&!done&&n.kind==='Choice')details=pick('Your choice',n.options,0)
  if(mode!=='employee'&&n.kind==='Quiz'){
   const attempts=preview?[]:(n.tries||[])
@@ -452,6 +498,11 @@ root.addEventListener('click',async e=>{
     const fresh=data.findIndex(n=>n.id===id)
     if(fresh!==-1)read(fresh)
    }else read(i)
+   break
+  }
+  case 'reviewWinner':{
+   const n=data.find(row=>row.id===i)
+   if(admin&&n?.review)reviewWinner(n)
    break
   }
   case 'new':compose();break

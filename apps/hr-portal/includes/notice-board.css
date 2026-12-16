@@ -58,3 +58,8 @@ label{display:grid;gap:6px;font-weight:650;font-size:13px}.row{display:grid;grid
 #composer .controls{flex-wrap:wrap}#composer .controls button{min-width:90px}
 #layer:has(.testBody) .cover{padding-block:12px}
 @media(max-width:570px){#layer:has(.testBody) .cover h1{font-size:17px}.testBody{padding:16px}.testBody .question legend{font-size:16px}.testBody+.controls{padding:12px 16px}}
+[data-do="reviewWinner"]{width:100%;margin:14px 0 4px;white-space:normal}
+#revealForm .choice{display:flex;align-items:center;gap:10px;line-height:1.45}
+#revealForm .choice input{width:19px;height:19px;flex:none;accent-color:var(--green)}
+#revealForm .controls .btn{white-space:normal}
+.note .quizKey{margin:16px 0}

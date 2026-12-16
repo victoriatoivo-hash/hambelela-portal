@@ -19,6 +19,12 @@ trait HrTimedQuiz
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, title VARCHAR(160) NOT NULL UNIQUE,
             payload MEDIUMTEXT NOT NULL, revision INT UNSIGNED NOT NULL, updated_at DATETIME NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $this->db->exec("CREATE TABLE IF NOT EXISTS hr_board_quiz_reveals (
+            quiz_id INT UNSIGNED PRIMARY KEY, announcement_id INT UNSIGNED NOT NULL UNIQUE,
+            winner_id INT UNSIGNED NOT NULL,
+            FOREIGN KEY (quiz_id,winner_id) REFERENCES hr_board_recipients(notice_id,employee_id),
+            FOREIGN KEY (announcement_id) REFERENCES hr_board_notices(id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
         // Reflection responses are separate from attempts and performance data.
         $this->db->exec("CREATE TABLE IF NOT EXISTS hr_board_reflections (
             notice_id INT UNSIGNED NOT NULL,employee_id INT UNSIGNED NOT NULL,
@@ -183,6 +189,64 @@ trait HrTimedQuiz
         return $result+['done'=>$done,'tries'=>$tries];
     }
 
+    // Review is bound to the scored questions and original, completed participants.
+    // Optional feedback is never part of the decision or the published data.
+    private static function reviewHash(array $questions,array $people): string
+    {
+        $scored=[];
+        foreach ($people as $person) {
+            $scored[$person['employeeId']]=[$person['name'],$person['done'],$person['tries']];
+        }
+        ksort($scored);
+        return hash('sha256',json_encode([$questions,$scored],JSON_THROW_ON_ERROR));
+    }
+
+    private function revealQuiz(array $in): void
+    {
+        if (!$this->admin || ($in['confirmed']??false)!==true) throw new DomainException('Confirm the winner before publishing.');
+        $id=self::number($in['id']??null,1,PHP_INT_MAX);
+        $quiz=$this->query("SELECT title,content,publish_at FROM hr_board_notices
+            WHERE id=? AND kind='Quiz' AND withdrawn_at IS NULL FOR UPDATE",[$id])->fetch(PDO::FETCH_ASSOC);
+        if (!$quiz || $quiz['publish_at']>self::now()) throw new DomainException('This quiz is unavailable.');
+        $content=json_decode($quiz['content'],true,512,JSON_THROW_ON_ERROR);
+        if (empty($content['seconds'])) throw new DomainException('Select a timed quiz.');
+        if ($this->query('SELECT announcement_id FROM hr_board_quiz_reveals WHERE quiz_id=? FOR UPDATE',[$id])->fetchColumn())
+            throw new DomainException('These results have already been published.');
+        $rows=$this->query("SELECT r.*,CONCAT(e.first_name,' ',e.last_name) name FROM hr_board_recipients r
+            LEFT JOIN employees e ON e.id=r.employee_id WHERE r.notice_id=? FOR UPDATE",[$id])->fetchAll(PDO::FETCH_ASSOC);
+        $now=self::clockMs();
+        $people=[];
+        foreach ($rows as $row) {
+            $tries=json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR);
+            if (!$row['completed_at'] || !$tries || self::running($tries,$now) || end($tries)['submittedMs']>$now)
+                throw new DomainException('Everyone must finish the scored quiz first.');
+            $people[]=['employeeId'=>(int)$row['employee_id'],'name'=>$row['name']?:'Former employee','done'=>$row['completed_at'],'tries'=>$tries];
+        }
+        if (!$people || ($in['review']??null)!==self::reviewHash($content['questions'],$people))
+            throw new DomainException('Results changed. Refresh and review the winner again.');
+        $rank=self::standings($people);
+        $winner=$in['winnerId']??null;
+        $index=array_search($winner,$rank['leaderIds'],true);
+        if ($index===false) throw new DomainException('Choose a first-place employee.');
+        $name=$rank['leaders'][$index];
+        $answers=[];
+        foreach ($content['questions'] as $q) {
+            $answers[]=['question'=>$q['title'],'answer'=>$q['options'][$q['correct']]];
+        }
+        // A normal HR announcement, limited to the original recipients. No
+        // rankings, annotations, individual results or HR identifiers are copied.
+        $public=['quizResult'=>['quizId'=>$id,'winner'=>$name,'answers'=>$answers]];
+        $date=self::wall($now);
+        $this->query("INSERT INTO hr_board_notices (author,kind,title,message,audience,content,created_at,publish_at)
+            VALUES (?,'Announcement',?,?,?,?,?,?)",[$this->uid,'Results · '.$quiz['title'],
+            'Congratulations to '.$name.' for winning the quiz! Open the results in HR to review the correct answers.',
+            'Quiz participants',json_encode($public,JSON_THROW_ON_ERROR),$date,$date]);
+        $announcement=(int)$this->db->lastInsertId();
+        $this->query("INSERT INTO hr_board_recipients(notice_id,employee_id,attempts)
+            SELECT ?,employee_id,'[]' FROM hr_board_recipients WHERE notice_id=?",[$announcement,$id]);
+        $this->query("INSERT INTO hr_board_quiz_reveals(quiz_id,announcement_id,winner_id) VALUES (?,?,?)",[$id,$announcement,$winner]);
+    }
+
     private static function standings(array $people): array
     {
         $best=null;
@@ -195,7 +259,7 @@ trait HrTimedQuiz
                 $leaders[$person['employeeId']]=$person['name'];
             }
         }
-        return ['leaders'=>array_values($leaders),'exactTie'=>count($leaders)>1,
+        return ['leaders'=>array_values($leaders),'leaderIds'=>array_keys($leaders),'exactTie'=>count($leaders)>1,
                 'complete'=>count(array_filter($people,static fn($p)=>!empty($p['done'])))===count($people)];
     }
 }

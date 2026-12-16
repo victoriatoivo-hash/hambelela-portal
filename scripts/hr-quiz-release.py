@@ -4,11 +4,12 @@ import os,ftplib,socket,ssl,time,subprocess,runpy,zipfile
 board=runpy.run_path('scripts/hr-board-release.py')
 digest,read,replace=(board[k] for k in ('digest','read','replace'))
 HR='apps/hr-portal/'
-NEW=[HR+'includes/timed-quiz.php']
+NEW=[]
 BASELINES={
-    'apps/hr-portal/includes/notice-board.css':'8769365567f63f25f3cdb00cf063bdb3142a1568785108a52a85a778d3c530d5',
-    'apps/hr-portal/includes/notice-board.js':'37ffde6c6aa767f4a6975c96f6f6373e9ca68c5fff5de55b74e673f39912b556',
-    'apps/hr-portal/includes/notice-board.php':'4462d689826f170fd237a4f16cdda0b98b86218b66b4e3040021f678d6774ad1',
+    'apps/hr-portal/includes/notice-board.css':'0c38dad5d970ccdbc6891cbbb29aec88e78bf757a737912a97ae72e41612bf14',
+    'apps/hr-portal/includes/notice-board.js':'9f48657873c69be10d110dac72ab5292246c56ee2cac89716f8eedd487d79e94',
+    'apps/hr-portal/includes/timed-quiz.php':'0ab862f58641865cc54782cf0e11e074504a113e10d1223a26e9f02c2f54a720',
+    'apps/hr-portal/includes/notice-board.php':'e57ce9b721ee560456f2614b6846eaebe304bf336a0746b72b0ca001b83e0a84',
 }
 HOOKS=list(BASELINES)
 def check_http(wanted):
@@ -66,7 +67,7 @@ if __name__=='__main__':
     if set(socket.gethostbyname_ex(host)[2]) & set(socket.gethostbyname_ex(canonical)[2]):host=canonical
     for attempt in range(3):
         try:
-            ftp=ftplib.FTP_TLS(host,context=ssl.create_default_context(),timeout=15)
+            ftp=ftplib.FTP_TLS(host,context=ssl.create_default_context(),timeout=12)
             ftp.login(os.environ['FTP_USERNAME'],os.environ['FTP_PASSWORD'])
             ftp.prot_p()
             break
