@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-// Fixed HR eligibility check. No request input chooses a person or a query.
+// Provision one direct notice recipient with no wider account access. No request input chooses a person or a query.
 ini_set('display_errors','0');
 header('Cache-Control: no-store');
 header('Content-Type: application/json');
@@ -79,28 +79,48 @@ try {
     $matches=array_values(array_filter($accounts,static fn($a)=>$match($a['full_name'])));
     $profiles=$get($hrDb,"SELECT id,CONCAT(first_name,' ',last_name) AS name,status,job_title FROM employees");
     $people=array_values(array_filter($profiles,static fn($a)=>$match($a['name'])));
-    $report=['matched'=>count($matches)===1 && count($people)===1];
-    if ($report['matched']) {
-        $p=$get($portal,"SELECT full_name,phone,email FROM ops_employees WHERE id=?",[$matches[0]['id']])[0];
-        $e=$get($hrDb,"SELECT CONCAT(first_name,' ',last_name) AS name,phone,email FROM employees WHERE id=?",[$people[0]['id']])[0];
-        $parts=static fn($name)=>preg_split('/[^a-z]+/',strtolower(trim($name)),-1,PREG_SPLIT_NO_EMPTY);
-        $a=$parts($p['full_name']);$b=$parts($e['name']);
-        $normalize=static function($tel) {
-            $tel=preg_replace('/[^0-9]/','',(string)$tel);
-            return preg_replace('/^(?:00264|264|0)/','',$tel);
-        };
-        $phone=$normalize($p['phone']);
-        $report+=['names'=>[count($a),count($b)],'common'=>count(array_intersect($a,$b)),
-            'firstSame'=>$a[0]===$b[0],'lastSame'=>end($a)===end($b),'portalPhone'=>strlen($phone)>=8,'hrPhone'=>strlen($normalize($e['phone']))>=8,
-            'samePhone'=>strlen($phone)>=8 && $phone===$normalize($e['phone']),
-            'emailValid'=>(bool)filter_var($e['email'],FILTER_VALIDATE_EMAIL),
-            'sameEmail'=>!empty($p['email'])&&strcasecmp(trim($e['email']),trim($p['email']))===0,
-            'portalUnique'=>count(array_filter($get($portal,"SELECT phone FROM ops_employees WHERE status='active'"),static fn($r)=>$normalize($r['phone'])===$phone))===1,
-            'hrUnique'=>count(array_filter($get($hrDb,"SELECT phone FROM employees WHERE status='active'"),static fn($r)=>$normalize($r['phone'])===$phone))===1];
+    if(count($matches)!==1 || count($people)!==1) throw new RuntimeException('ambiguous');
+    $portalId=(int)$matches[0]['id'];
+    $employeeId=(int)$people[0]['id'];
+    $p=$get($portal,"SELECT id,full_name,email FROM ops_employees WHERE status='active' AND id=?",[$portalId]);
+    $h=$get($hrDb,"SELECT id,first_name,email,job_title FROM employees WHERE status='active' AND id=?",[$employeeId]);
+    if(!$p || !$h || empty($matches[0]['assigned']) || stripos($h[0]['job_title'],'driver')===false ||
+        strcasecmp(trim($p[0]['full_name']),trim($h[0]['first_name']))!==0)throw new RuntimeException('identity');
+    $mail=strtolower(trim((string)$h[0]['email']));
+    if (!filter_var($mail,FILTER_VALIDATE_EMAIL) || strtolower(trim((string)$p[0]['email']))!==$mail ||
+        count($get($portal,"SELECT id FROM ops_employees WHERE LOWER(TRIM(email))=? AND status='active'",[$mail]))!==1 ||
+        count($get($hrDb,"SELECT id FROM employees WHERE LOWER(TRIM(email))=? AND status='active'",[$mail]))!==1 ||
+        $get($hrDb,'SELECT id FROM users WHERE employee_id=? OR LOWER(TRIM(email))=?',[$employeeId,$mail]) ||
+        $get($portal,'SELECT 1 FROM employee_user_links WHERE active=1 AND (hr_employee_id=? OR portal_user_id=?)',[$employeeId,$portalId]))
+        throw new RuntimeException('already linked or ambiguous');
+    $db=$hrDb;
+    // DDL
+    if ('__STEP__'==='schema') {
+        echo '{"result":"verified"}';exit;
     }
-    $report['dashboard']=is_file(__DIR__.'/shared/delivery/dashboard/View.php') && hash_file('sha256',__DIR__.'/shared/delivery/dashboard/View.php')==='74534efc1f9cdfc93a8aef49d73879b332ca1d474af3b84e95356830e531adfa';
-    $report['driverUI']=strpos(file_get_contents(__DIR__.'/index.php'),'DriverDashboard.php')!==false;
-    $report['hrHook']=strpos(file_get_contents(__DIR__.'/shared/ess-dashboard.php'),'notice-board.js')!==false;
+    if ('__STEP__'!=='enable')throw new RuntimeException('unknown action');
+    $db->beginTransaction();
+    $read=static fn()=>$get($db,"SELECT employee_id,portal_id,email_digest,enabled FROM hr_board_direct_drivers
+        WHERE employee_id=? OR portal_id=? FOR UPDATE",[$employeeId,$portalId]);
+    $digest=hash('sha256',$mail);
+    $exists=$read();
+    if (!$exists) {
+        if ($get($db,'SELECT 1 FROM hr_board_recipients WHERE employee_id=? LIMIT 1 FOR UPDATE',[$employeeId]))throw new RuntimeException('prior assignments');
+        $q=$db->prepare("INSERT INTO hr_board_direct_drivers (employee_id,portal_id,email_digest,created_at)
+            VALUES (?,?,?,?)");
+        $q->execute([$employeeId,$portalId,$digest,(new DateTimeImmutable('now',new DateTimeZone('Africa/Windhoek')))->format('Y-m-d H:i:s')]);
+    }
+    $rows=$read();
+    if(count($rows)!==1 || (int)$rows[0]['portal_id']!==$portalId || (int)$rows[0]['employee_id']!==$employeeId ||
+        $rows[0]['email_digest']!==$digest || !$rows[0]['enabled'])throw new RuntimeException('entry mismatch');
+    $check=static fn()=>$get($db,"SELECT e.id FROM hr_board_direct_drivers a JOIN employees e ON e.id=a.employee_id
+        WHERE a.portal_id=? AND a.enabled=1 AND e.status='active' AND a.email_digest=SHA2(LOWER(TRIM(e.email)),256)
+        AND NOT EXISTS (SELECT 1 FROM users u WHERE u.employee_id=e.id)",[$portalId]);
+    if(count($check())!==1)throw new RuntimeException('not listed');
+    $db->commit();
+    if(count($check())!==1)throw new RuntimeException('readback');
+    $report=['directRecipient'=>true,'new'=>!$exists,'activeQuizUnchanged'=>!$get($db,
+         'SELECT 1 FROM hr_board_recipients WHERE notice_id=3 AND employee_id=?',[$employeeId])];
     if(!openssl_public_encrypt(json_encode($report),$sealed,'-----BEGIN PUBLIC KEY-----
 MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAyPMRq+IjVMOSiCmqCRll
 IfGoe4cB740OftLKfHGXrIQnzkcGrOcEw0ogIC5kFkMeiqmu6l6eU97FAaUA7o8R
@@ -117,5 +137,6 @@ L3wkFtxI5Mevxk1vC1hrBo8CAwEAAQ==
 -----END PUBLIC KEY-----',OPENSSL_PKCS1_OAEP_PADDING))throw new RuntimeException('seal');
     echo json_encode(['result'=>'verified','delivery'=>base64_encode($sealed)]);
 } catch(Throwable $e) {
+    if(isset($db)&&$db->inTransaction())$db->rollBack();
     echo json_encode(['result'=>'failed','line'=>$e->getLine()]);
 }

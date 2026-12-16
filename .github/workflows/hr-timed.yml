@@ -5,7 +5,6 @@ on:
     branches: [codex/hr-timed-competition]
     paths:
       - .github/workflows/hr-timed.yml
-      - scripts/hr-check.php.in
       - apps/hr-portal/notice-board.php
       - apps/hr-portal/portal-login.php
       - shared/ess-dashboard.php
@@ -30,15 +29,22 @@ jobs:
         env:
           TEST_MYSQL_PASSWORD: root
         run: |
-          for f in apps/hr-portal/{notice-board,self-service,portal-login,includes/notice-board,includes/timed-quiz,includes/notice-widget,includes/sidebar,includes/emp-sidebar}.php shared/ess-dashboard.php; do php -l "$f"; done
+          for f in apps/hr-portal/{notice-board,self-service,portal-login,includes/notice-board,includes/timed-quiz,includes/notice-widget,includes/driver-widget,includes/sidebar,includes/emp-sidebar}.php shared/ess-dashboard.php; do php -l "$f"; done
           node --check apps/hr-portal/includes/notice-board.js
           sudo systemctl start mysql
           MYSQL_PWD="$TEST_MYSQL_PASSWORD" mysql -uroot -e "CREATE DATABASE hr_board_test CHARACTER SET utf8mb4"
           php tests/hr-board.php
-      - name: Check HR notice eligibility without modifying records
-        if: github.event.head_commit.message == 'Check eligibility for a driver HR notice' && github.ref == 'refs/heads/codex/hr-timed-competition'
+      - name: Publish only the approved HR board and verify login boundaries
+        if: (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Enable direct HR notices on the authenticated driver dashboard') && github.ref == 'refs/heads/codex/hr-timed-competition'
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
-        run: python3 scripts/hr-check.py
+        run: python3 scripts/hr-quiz-release.py
+      - uses: actions/upload-artifact@v6
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: hr-quiz-rollback
+          path: hr-notice-backup.zip
+          retention-days: 7
+          if-no-files-found: ignore

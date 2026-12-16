@@ -79,6 +79,39 @@ try {
         ]
     );
 
+    // The driver dashboard uses the signed-in portal account, with no HR session.
+    if (($_GET['hr_board'] ?? '')==='driver') {
+        header('Cache-Control: private, no-store');
+        header('Content-Type: application/json; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        if ($canManageHr || $portalRoleKey!=='delivery_driver') { http_response_code(403);exit; }
+        $key='hr_driver_board_token_'.$portalUserId;
+        if (empty($_SESSION[$key])) $_SESSION[$key]=bin2hex(random_bytes(32));
+        $token=$_SESSION[$key];
+        session_write_close();
+        require_once __DIR__.'/includes/notice-board.php';
+        try {
+            $board=new HrNoticeBoard($hrDb,['id'=>$portalUserId],db());
+            if ($_SERVER['REQUEST_METHOD']==='POST') {
+                $request=json_decode(file_get_contents('php://input'),true,16);
+                if (!hash_equals($token,$_SERVER['HTTP_X_HR_NOTICE_TOKEN']??'') || !is_array($request) ||
+                    !in_array($request['action']??'', ['respond','opened','start','answer','finish','reflect'],true)) {
+                    http_response_code(403);exit;
+                }
+                $board->change($request);
+                if ($request['action']==='opened') {echo '{"ok":true}';exit;}
+            } elseif ($_SERVER['REQUEST_METHOD']!=='GET') {
+                http_response_code(405);exit;
+            }
+            echo json_encode($board->view()+['token'=>$token],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+        } catch (DomainException | InvalidArgumentException $e) {
+            http_response_code(403);
+            echo json_encode(['error'=>'This notice is unavailable. Refresh the dashboard.']);
+        }
+        exit;
+    }
+    // End driver notice board.
+
     if ($canManageHr) {
         if ($portalUserEmail === '') {
             throw new HrBridgeUserException('Your Owner/Admin account needs a verified email address before HR Administration can be opened.');

@@ -2,6 +2,7 @@
 'use strict'
 const script=document.currentScript
 const popup=script.dataset.popup==='1'
+const driver=script.dataset.driver==='1'
 const selfService=!popup&&location.pathname.endsWith('/self-service.php')
 const base=new URL('../',script.src)
 const url=path=>new URL(path,base).href
@@ -93,7 +94,7 @@ async function liveProgress(){
 }
 async function recordActivity(action,id,reservation){
  try{
-  const response=await fetch(url(popup?'portal-login.php?hr_board=peek':'notice-board.php?api=1'),{
+  const response=await fetch(url(driver?'portal-login.php?hr_board=driver':popup?'portal-login.php?hr_board=peek':'notice-board.php?api=1'),{
    method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',keepalive:true,
    headers:{'Content-Type':'application/json','X-HR-Notice-Token':token},body:JSON.stringify({action,id,reservation})
   })
@@ -159,6 +160,7 @@ function groupsForMe(){
 }
 function render(){
  if(popup)return
+ if(driver)host.hidden=!data.length
  $('#boardContent').innerHTML=admin?board():`<div class="employee"><section class="card">${noticePanel(groupsForMe())}</section>
  <p class="mini" style="margin-top:12px">Times shown in Windhoek time (CAT).</p></div>`
  updateTimers()
@@ -188,7 +190,7 @@ async function request(payload){
  if(busy)return false
  busy=true
  try{
-  const endpoint=popup?'portal-login.php?hr_board=peek':'notice-board.php?api=1'
+  const endpoint=driver?'portal-login.php?hr_board=driver':popup?'portal-login.php?hr_board=peek':'notice-board.php?api=1'
   const response=await fetch(url(endpoint),{
    keepalive:payload?.action==='answer',credentials:'same-origin',cache:'no-store',redirect:'error',
    ...(payload?{method:'POST',headers:{'Content-Type':'application/json','X-HR-Notice-Token':token},body:JSON.stringify(payload)}:{})
@@ -212,7 +214,7 @@ async function checkSchedule(){
  if(await request()){if(mode==='scheduled')closePanel();render()}
 }
 function whoMatches(who){
- return staff.filter(p=>who==='all'||who==='employee:'+p.id||(p.department&&who==='department:'+p.department))
+ return staff.filter(p=>who==='employee:'+p.id||(!p.directOnly&&(who==='all'||(p.department&&who==='department:'+p.department))))
 }
 function answerKey(n){
  return `<details class="quizKey"><summary>Private answer key</summary>
@@ -320,7 +322,7 @@ function board(){
 }
 function peopleOptions(){
  const departments=[...new Set(staff.map(p=>p.department).filter(Boolean))].sort()
- return `<option value="">Choose recipients</option><option value="all">All staff (${staff.length})</option>
+ return `<option value="">Choose recipients</option><option value="all">All staff (${whoMatches('all').length})${staff.some(p=>p.directOnly)?' · Driver separate':''}</option>
  <optgroup label="Departments">${departments.map(d=>`<option value="department:${safe(d)}">${safe(d)}</option>`).join('')}</optgroup>
  <optgroup label="Employees">${staff.map(p=>`<option value="employee:${p.id}">${safe(p.name)} · ${safe(p.code)}</option>`).join('')}</optgroup>`
 }
@@ -648,6 +650,11 @@ root.addEventListener('click',async e=>{
   case 'confirm':
    if(await request({action:mode,id:data[i].id})){flash=mode==='publish'?'Notice published.':'Notice withdrawn.';closePanel();render()}
    break
+  case 'driverOpen':{
+   const index=data.findIndex(n=>n.id===Number(button.dataset.notice))
+   if(index>=0)read(index)
+   break
+  }
   case 'openhr':location.assign(url((popup?'portal-login.php':'notice-board.php')+'?notice='+list[position].id));break
   case 'later':case 'close':closePanel();break
   case 'prev':case 'next':position=(position+(action==='next'?1:-1)+list.length)%list.length;display();break
@@ -662,7 +669,33 @@ function watchInvitations(){
   setInterval(checkPopup,20000)
   void checkPopup()
 }
+// Do not preview a private announcement on the driver's home screen.
+async function driverNotices(){
+ if(document.hidden||busy||mode)return
+ const previous=data
+ if(!await request()){
+  host.hidden=true
+  return
+ }
+ if(mode)return
+ if(JSON.stringify(previous)!==JSON.stringify(data)||host.hidden)render()
+ const n=data.find(item=>!future(item)&&!item.done&&!item.running&&!wasShown(item))
+ if(!n||popupBlocked())return
+ mode='driverInvite'
+ openPanel(`<div class="note">${badge(n)}<h2>You have a new HR notice</h2>
+ <p class="mini">${when(n.release)} · Human Resources</p></div>
+ <div class="controls"><button type="button" class="btn" data-do="later">Later</button>
+ <button type="button" class="btn primary" data-do="driverOpen" data-notice="${n.id}">Open notice</button></div>`)
+ markShown(n)
+}
 async function start(){
+ if(driver){
+  document.addEventListener('visibilitychange',driverNotices)
+  window.addEventListener('pageshow',e=>{if(e.persisted)void driverNotices()})
+  setInterval(driverNotices,20000)
+  await driverNotices()
+  return
+ }
  if(popup){
   watchInvitations()
  }else{

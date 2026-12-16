@@ -12,13 +12,15 @@ final class HrNoticeBoard
     private int $uid;
     private int $employee;
     private bool $admin;
+    private ?PDO $driverPortal;
 
-    public function __construct(PDO $db, array $user)
+    public function __construct(PDO $db, array $user, ?PDO $driverPortal=null)
     {
         $this->db = $db;
+        $this->driverPortal=$driverPortal;
         $this->uid = (int)($user['id'] ?? 0);
         $this->employee = (int)($user['emp_id'] ?? 0);
-        $this->admin = ($user['role'] ?? '') === 'admin';
+        $this->admin = !$driverPortal && ($user['role'] ?? '') === 'admin';
         $this->checkUser();
     }
 
@@ -29,8 +31,47 @@ final class HrNoticeBoard
         return $stmt;
     }
 
+    // A driver can be a direct recipient without gaining an HR sign-in.
+    // Bind both identities at enrolment. Phone numbers are not login identifiers here.
+    public static function installDriverDirectory(PDO $db): void
+    {
+        $db->exec("CREATE TABLE IF NOT EXISTS hr_board_direct_drivers (
+            employee_id INT UNSIGNED PRIMARY KEY,
+            portal_id INT UNSIGNED NOT NULL UNIQUE,
+            email_digest CHAR(64) NOT NULL,
+            enabled TINYINT NOT NULL DEFAULT 1,
+            created_at DATETIME NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
+
+    private function driverEmployee(): int
+    {
+        $stmt=$this->driverPortal->prepare("SELECT e.id,e.full_name,e.email FROM ops_employees e
+            JOIN ops_roles r ON r.id=e.role_id JOIN delivery_driver_profiles d ON d.employee_id=e.id
+            WHERE e.id=? AND e.status='active' AND r.role_key='delivery_driver' AND d.active=1
+            AND NOT EXISTS(SELECT 1 FROM employee_user_links WHERE portal_user_id=e.id AND active=1)");
+        $stmt->execute([$this->uid]);
+        $driver=$stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$driver) throw new DomainException('Driver notices unavailable.');
+        $email=strtolower(trim((string)$driver['email']));
+        if (!filter_var($email,FILTER_VALIDATE_EMAIL)) throw new DomainException('Driver notices unavailable.');
+        $entry=$this->query("SELECT e.id,e.first_name FROM hr_board_direct_drivers a JOIN employees e ON e.id=a.employee_id
+            WHERE a.portal_id=? AND a.email_digest=? AND a.enabled=1 AND e.status='active'
+            AND LOWER(TRIM(e.email))=? AND NOT EXISTS (SELECT 1 FROM users u WHERE u.employee_id=e.id)",
+            [$this->uid,hash('sha256',$email),$email])->fetch(PDO::FETCH_ASSOC);
+        if (!$entry || strcasecmp(strtok(trim($driver['full_name']),' '),strtok(trim($entry['first_name']),' '))!==0)
+            throw new DomainException('Driver notices unavailable.');
+        return (int)$entry['id'];
+    }
+
     private function checkUser(): void
     {
+        if ($this->driverPortal) {
+            $id=$this->driverEmployee();
+            if ($this->employee && $this->employee!==$id) throw new DomainException('Your notice access changed.');
+            $this->employee=$id;
+            return;
+        }
         $sql = $this->admin
             ? "SELECT id FROM users WHERE id=? AND role='admin' AND active=1"
             : "SELECT u.id FROM users u JOIN employees e ON e.id=u.employee_id
@@ -58,6 +99,7 @@ final class HrNoticeBoard
             PRIMARY KEY (notice_id,employee_id), INDEX (employee_id,completed_at),
             FOREIGN KEY (notice_id) REFERENCES hr_board_notices(id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        self::installDriverDirectory($this->db);
         $this->initializeQuizzes();
     }
 
@@ -96,11 +138,20 @@ final class HrNoticeBoard
 
     private function staff(): array
     {
-        return $this->query("SELECT e.id, CONCAT(e.first_name,' ',e.last_name) AS name,
+        $staff=$this->query("SELECT e.id, CONCAT(e.first_name,' ',e.last_name) AS name,
             COALESCE(e.emp_number,'') AS code, TRIM(COALESCE(e.department,'')) AS department
             FROM employees e WHERE e.status='active' AND EXISTS
             (SELECT 1 FROM users u WHERE u.employee_id=e.id AND u.role='employee' AND u.active=1)
             ORDER BY e.first_name,e.last_name,e.id")->fetchAll(PDO::FETCH_ASSOC);
+        $drivers=$this->query("SELECT e.id,CONCAT(e.first_name,' ',e.last_name) AS name FROM hr_board_direct_drivers a
+            JOIN employees e ON e.id=a.employee_id WHERE a.enabled=1 AND e.status='active'
+            AND a.email_digest=SHA2(LOWER(TRIM(e.email)),256)
+            AND NOT EXISTS (SELECT 1 FROM users u WHERE u.employee_id=e.id)
+            ORDER BY e.first_name,e.last_name,e.id")->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($drivers as $driver) {
+            $staff[]=$driver+['department'=>'','code'=>'Delivery driver','directOnly'=>true];
+        }
+        return $staff;
     }
 
     private function create(array $in,string $now): void
@@ -124,6 +175,7 @@ final class HrNoticeBoard
         $to=$in['who']??'';
         $targets=[];
         foreach ($this->staff() as $person) {
+            if (!empty($person['directOnly']) && $to!=='employee:'.$person['id']) continue;
             if ($to==='all') $label='All staff';
             elseif ($to==='employee:'.$person['id']) $label=$person['name'];
             elseif ($person['department']!=='' && $to==='department:'.$person['department']) $label=$person['department'];
