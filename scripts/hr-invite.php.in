@@ -10,64 +10,44 @@ if ($_SERVER['REQUEST_METHOD']!=='POST' || !is_string($_POST['proof']??null) ||
 }
 // CONFIG HELPERS
 try {
-    if ('__OP__'==='install') {
-        require __DIR__.'/apps/hr-portal/config.php';
-        $db=db();
-        // ACTIVITY DDL
-        $db->query('SELECT reminder_at,shown_at,opened_at,reservation,reserved_until FROM hr_board_quiz_activity LIMIT 0');
-        echo '{"result":"verified"}';
-        exit;
-    }
     require __DIR__.'/config.php';
-    require_once __DIR__.'/shared/notifications.php';
+    require_once __DIR__.'/shared/database.php';
     // HR CONNECTION
     $now=(new DateTimeImmutable('now',new DateTimeZone('Africa/Windhoek')))->format('Y-m-d H:i:s');
-    if (!notifications_schema_ready()) throw new RuntimeException('schema');
-    $hrDb->beginTransaction();
+
+
     $notice=$hrDb->query("SELECT title,publish_at FROM hr_board_notices
-        WHERE id=2 AND kind='Quiz' AND withdrawn_at IS NULL FOR UPDATE")->fetch();
+        WHERE id=2 AND kind='Quiz' AND withdrawn_at IS NULL")->fetch();
     if (!$notice || hash('sha256',$notice['title'])!=='8f10dd3fcedf47b76cc2168023f981034807b50de1bef7bf2b39f32ee53b9340' ||
         $notice['publish_at']!=='2026-12-16 08:15:00' || $now<$notice['publish_at'] || $now>='2026-12-17 00:00:00')
         throw new RuntimeException('identity');
     $people=$hrDb->query("SELECT r.employee_id,r.completed_at,(r.attempts='[]') AS waiting,
         (e.status='active' AND EXISTS (SELECT 1 FROM users u WHERE u.employee_id=e.id AND u.active=1 AND u.role='employee')) AS eligible
-        FROM hr_board_recipients r JOIN employees e ON e.id=r.employee_id WHERE r.notice_id=2 FOR UPDATE")->fetchAll();
+        FROM hr_board_recipients r JOIN employees e ON e.id=r.employee_id WHERE r.notice_id=2")->fetchAll();
     if (count($people)!==4) throw new RuntimeException('scope');
     $link=db()->prepare("SELECT l.portal_user_id FROM employee_user_links l
         JOIN ops_employees e ON e.id=l.portal_user_id JOIN ops_roles ro ON ro.id=e.role_id
         WHERE l.hr_employee_id=? AND l.active=1 AND e.status='active' AND ro.role_key<>'owner_admin'
         AND NOT EXISTS(SELECT 1 FROM employee_user_links other WHERE other.portal_user_id=l.portal_user_id
             AND other.active=1 AND other.hr_employee_id<>l.hr_employee_id)");
-    $queue=$hrDb->prepare("INSERT IGNORE INTO hr_board_quiz_activity (notice_id,employee_id,reminder_at) VALUES(2,?,?)");
-    $ids=[];
-    $stats=['time'=>substr($now,11),'assigned'=>count($people),'pending'=>0,'running'=>0,'finished'=>0,'queued'=>0,'shown'=>0,'opened'=>0,'alerts'=>0];
+    $stats=['time'=>substr($now,11),'assigned'=>count($people),'pending'=>0,'running'=>0,'finished'=>0,
+        'pendingWithPortal'=>0,'pendingWithLink'=>0,'withPortal'=>0,'queued'=>0,'shown'=>0,'opened'=>0,'alerts'=>0];
+    $rawLink=db()->prepare("SELECT COUNT(*) FROM employee_user_links WHERE active=1 AND hr_employee_id=?");
     foreach ($people as $row) {
+        $link->execute([$row['employee_id']]);
+        $mapped=$link->fetchAll(PDO::FETCH_COLUMN);
+        if (count($mapped)===1) $stats['withPortal']++;
         if ($row['completed_at'] && $row['completed_at']<=$now) { $stats['finished']++; continue; }
         if (!$row['waiting'] || $row['completed_at']) { $stats['running']++; continue; }
         $stats['pending']++;
-        if (!$row['eligible'] || '__OP__'!=='invite') continue;
-        $queue->execute([$row['employee_id'],$now]);
-        if ($queue->rowCount()!==1) continue;
-        $link->execute([$row['employee_id']]);
-        $mapped=$link->fetchAll(PDO::FETCH_COLUMN);
-        if (count($mapped)===1) $ids[]=(int)$mapped[0];
+        $rawLink->execute([$row['employee_id']]);
+        if ($rawLink->fetchColumn()) $stats['pendingWithLink']++;
+        if (count($mapped)===1) $stats['pendingWithPortal']++;
     }
-    $key='hr_board_quiz_2_reminder_20261216';
-    $alerts=db()->prepare("SELECT COUNT(*) FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id
-        WHERE n.deduplication_key=?");
-    $alerts->execute([$key]);
-    if ($ids && !$alerts->fetchColumn()) {
-        $enabled=array_filter($ids,static fn(int $id):bool=>notifications_recipient_accepts($id,'hr'));
-        if ($enabled && !notifications_create([
-            'title'=>'HR Notice Board · Quiz',
-            'message'=>'The year-end quiz is open. Your two minutes start when you press Start Quiz.',
-            'module'=>'hr','related_type'=>'hr_quiz_reminder','related_id'=>2,'priority'=>'normal',
-            'deduplication_key'=>$key,'action_link'=>BASE_URL.'/apps/hr-portal/portal-login.php?notice=2'
-        ],array_values($enabled))) throw new RuntimeException('delivery');
-    }
-    $hrDb->commit();
-    $alerts->execute([$key]);
-    $stats['alerts']=(int)$alerts->fetchColumn();
+    $alerts=db()->query("SELECT COUNT(*) alerts, COUNT(nr.delivered_at) delivered,COUNT(nr.read_at) readCount
+        FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id
+        WHERE n.deduplication_key='hr_board_quiz_2_reminder_20261216'")->fetch(PDO::FETCH_ASSOC);
+    foreach ($alerts as $k=>$v) $stats[$k]=(int)$v;
     $counts=$hrDb->query("SELECT COUNT(reminder_at) queued,COUNT(shown_at) shown,COUNT(opened_at) opened
         FROM hr_board_quiz_activity WHERE notice_id=2")->fetch();
     foreach ($counts as $k=>$v) $stats[$k]=(int)$v;
