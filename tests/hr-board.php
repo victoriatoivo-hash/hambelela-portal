@@ -51,3 +51,4 @@ foreach (['Task','Announcement','Choice'] as $kind) {
     checkBoard(!$b->view(true)['items']&&!$a->view()['items']);
 }
 echo "Verified HR permissions, publication, targeting, attempts, privacy and responses.\n";
+require __DIR__.'/hr-timed-quiz.php';

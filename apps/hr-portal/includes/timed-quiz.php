@@ -1,0 +1,201 @@
+<?php
+declare(strict_types=1);
+
+trait HrTimedQuiz
+{
+    private static function clockMs(): int
+    {
+        return (int)floor(microtime(true)*1000);
+    }
+
+    private static function wall(int $ms): string
+    {
+        return (new DateTimeImmutable('@'.intdiv($ms,1000)))->setTimezone(new DateTimeZone('Africa/Windhoek'))->format('Y-m-d H:i:s');
+    }
+
+    private function initializeQuizzes(): void
+    {
+        $this->db->exec("CREATE TABLE IF NOT EXISTS hr_board_quiz_drafts (
+            id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, title VARCHAR(160) NOT NULL UNIQUE,
+            payload MEDIUMTEXT NOT NULL, revision INT UNSIGNED NOT NULL, updated_at DATETIME NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        // Reflection responses are separate from attempts and performance data.
+        $this->db->exec("CREATE TABLE IF NOT EXISTS hr_board_reflections (
+            notice_id INT UNSIGNED NOT NULL,employee_id INT UNSIGNED NOT NULL,
+            choices TEXT NOT NULL, PRIMARY KEY (notice_id,employee_id),
+            FOREIGN KEY (notice_id,employee_id) REFERENCES hr_board_recipients(notice_id,employee_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
+
+    private static function quizContent(array $in,bool $draft=false): array
+    {
+        $out=['pass'=>self::number($in['pass']??80,1,100),'limit'=>self::number($in['limit']??1,1,10)];
+        $duration=self::number($in['seconds']??0,0,86400);
+        if ($duration) $out['seconds']=$duration;
+        foreach (['questions','reflections'] as $field) {
+            $questions=$in[$field]??[];
+            if (!is_array($questions)||count($questions)>30||($field==='questions'&&!$questions))
+                throw new InvalidArgumentException('Use 1 to 30 scored questions and up to 30 optional questions.');
+            if ($field==='reflections' && $questions && !$duration)
+                throw new InvalidArgumentException('Optional follow-up questions require a timed quiz.');
+            foreach ($questions as $q) {
+                $opts=self::options($q['options']??null);
+                $entry=['title'=>self::text($q['title']??null,220),'options'=>$opts];
+                if ($field==='questions') {
+                    $entry['correct']=$draft&&!isset($q['correct'])?null:self::number($q['correct']??null,0,count($opts)-1);
+                    if (!empty($q['note'])) $entry['note']=self::text($q['note'],600);
+                }
+                $out[$field][]=$entry;
+            }
+        }
+        return $out;
+    }
+
+    private function editDraft(array $in,string $now): void
+    {
+        $id=self::number($in['draftId']??0,0,PHP_INT_MAX);
+        $draft=$id ? $this->query('SELECT * FROM hr_board_quiz_drafts WHERE id=? FOR UPDATE',[$id])->fetch(PDO::FETCH_ASSOC) : null;
+        if ($id && (!$draft || (int)$draft['revision']!==($in['revision']??null)))
+            throw new DomainException('This draft changed. Refresh before editing it.');
+        if ($in['action']==='release_draft') {
+            if (!$draft) throw new DomainException('Select a draft.');
+            $payload=json_decode($draft['payload'],true,512,JSON_THROW_ON_ERROR);
+            $payload['release']=$in['release']??'';
+            if (!self::time($payload['release']) || self::time($payload['release'])<=$now)
+                throw new InvalidArgumentException('Choose a future publication time in Windhoek.');
+            $payload['expectedAudience']=$in['expectedAudience']??[];
+            $this->create($payload,$now);
+            $this->query('DELETE FROM hr_board_quiz_drafts WHERE id=?',[$id]);
+            return;
+        }
+        $title=self::text($in['title']??null,95);
+        if ($this->query("SELECT id FROM hr_board_notices WHERE title=? AND kind='Quiz' AND withdrawn_at IS NULL FOR UPDATE",[$title])->fetchColumn())
+            throw new DomainException('A matching quiz already exists. Check the board.');
+        $payload=['title'=>$title,'kind'=>'Quiz','body'=>self::text($in['body']??null,1600),
+            'who'=>self::text($in['who']??null,190)]+self::quizContent($in,true);
+        if (isset($in['adminNote'])) $payload['adminNote']=self::text($in['adminNote'],1200);
+        $json=json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+        if ($id) {
+            $this->query('UPDATE hr_board_quiz_drafts SET title=?,payload=?,revision=revision+1,updated_at=? WHERE id=?',[$title,$json,$now,$id]);
+        } else {
+            $this->query('INSERT INTO hr_board_quiz_drafts(title,payload,updated_at,revision) VALUES(?,?,?,1)',[$title,$json,$now]);
+        }
+    }
+
+    private function drafts(): array
+    {
+        $result=[];
+        foreach ($this->query('SELECT * FROM hr_board_quiz_drafts ORDER BY id DESC') as $row)
+            $result[]=['draftId'=>(int)$row['id'],'revision'=>(int)$row['revision']]+json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);
+        return $result;
+    }
+
+    // Save the scored snapshot and its automatic submission time together on
+    // every change. At the deadline it is final even with all browsers closed.
+    // An explicit submission can move the finish earlier, never later.
+    private static function score(array &$run,array $content,int $end): void
+    {
+        $right=0;
+        foreach ($content['questions'] as $i=>$q) if ($run['picks'][$i]===$q['correct']) $right++;
+        $run['right']=$right;
+        $run['score']=intdiv($right*100,count($content['questions']));
+        $run['submittedMs']=$end;
+        $run['elapsedMs']=$end-$run['startedMs'];
+        $run['at']=self::wall($end);
+    }
+
+    private static function running(array $tries,int $now): bool
+    {
+        $last=end($tries);
+        return $last && isset($last['deadlineMs']) && !empty($last['auto']) && $now<$last['deadlineMs'];
+    }
+
+    private function timedChange(array $in): void
+    {
+        $id=self::number($in['id']??null,1,PHP_INT_MAX);
+        $row=$this->query("SELECT n.content,n.publish_at,r.attempts,r.completed_at FROM hr_board_notices n
+             JOIN hr_board_recipients r ON r.notice_id=n.id WHERE n.id=? AND r.employee_id=?
+             AND n.kind='Quiz' AND n.withdrawn_at IS NULL FOR UPDATE",[$id,$this->employee])->fetch(PDO::FETCH_ASSOC);
+        // Check time AFTER obtaining the lock. Client clocks never decide eligibility.
+        $now=self::clockMs();
+        if (!$row || $row['publish_at']>self::wall($now)) throw new DomainException('This quiz is unavailable.');
+        $content=json_decode($row['content'],true,512,JSON_THROW_ON_ERROR);
+        if (empty($content['seconds'])) throw new DomainException('This quiz has no timer.');
+        $history=json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR);
+        $active=self::running($history,$now);
+        $action=$in['action'];
+        if ($action==='reflect') {
+            if ($active || !$row['completed_at'] || empty($content['reflections'])) throw new DomainException('Finish the quiz first.');
+            $values=$in['choices']??null;
+            if (!is_array($values)||count($values)!==count($content['reflections'])) throw new InvalidArgumentException('Check the optional responses.');
+            $answers=[];
+            foreach ($content['reflections'] as $k=>$q)
+                $answers[]=isset($values[$k]) ? self::number($values[$k],0,count($q['options'])-1) : null;
+            if ($this->query('SELECT 1 FROM hr_board_reflections WHERE notice_id=? AND employee_id=?',[$id,$this->employee])->fetchColumn())
+                throw new DomainException('Responses already saved.');
+            $this->query('INSERT INTO hr_board_reflections (notice_id,employee_id,choices) VALUES(?,?,?)',[$id,$this->employee,json_encode($answers)]);
+            return;
+        }
+        $index=count($history)-($active?1:0);
+        if (($in['version']??null)!==$index) throw new DomainException('This attempt has changed. Reopen the quiz.');
+        if ($action==='start') {
+            if ($active || $row['completed_at'] || $index>=$content['limit']) throw new DomainException('This attempt has already started or ended.');
+            $run=['startedMs'=>$now,'deadlineMs'=>$now+1000*$content['seconds'],'auto'=>true,
+                'revision'=>0,'picks'=>array_fill(0,count($content['questions']),null)];
+        } else {
+            if (!$active) throw new DomainException('Time is up or this attempt was submitted.');
+            $run=$history[$index];
+            if (($in['revision']??null)!==$run['revision']) throw new DomainException('The answers changed in another tab. Reopen the quiz.');
+            if ($action==='answer') {
+                $i=self::number($in['question']??null,0,count($content['questions'])-1);
+                $run['picks'][$i]=self::number($in['choice']??null,0,count($content['questions'][$i]['options'])-1);
+                ++$run['revision'];
+            } elseif ($action==='finish') {
+                $run['auto']=false;
+            } else throw new DomainException('Unknown action.');
+        }
+        self::score($run,$content,$run['auto']?$run['deadlineMs']:$now);
+        $history[$index]=$run;
+        $complete=$run['score']>=$content['pass']||count($history)>=$content['limit'];
+        $this->query('UPDATE hr_board_recipients SET attempts=?,completed_at=? WHERE notice_id=? AND employee_id=?',
+            [json_encode($history,JSON_THROW_ON_ERROR),$complete?$run['at']:null,$id,$this->employee]);
+    }
+
+    private function timedResponse(array $row,array $content,int $now): array
+    {
+        $tries=json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR);
+        $active=self::running($tries,$now);
+        $done=$active?null:$row['completed_at'];
+        $result=[];
+        if ($active) {
+            $run=array_pop($tries);
+            $result['running']=['startedMs'=>$run['startedMs'],'deadlineMs'=>$run['deadlineMs']];
+            if (!$this->admin) {
+                $result['running']+=['revision'=>$run['revision'],'picks'=>$run['picks']];
+                $result['questions']=array_map(static fn($q)=>['title'=>$q['title'],'options'=>$q['options']],$content['questions']);
+            }
+        }
+        if ($done && !empty($content['reflections'])) {
+            $saved=$this->query('SELECT choices FROM hr_board_reflections WHERE notice_id=? AND employee_id=?',[$row['id'],$row['employee_id']])->fetchColumn();
+            if ($saved===false && !$this->admin) $result['reflections']=$content['reflections'];
+            if ($saved!==false && $this->admin) $result['responses']=json_decode($saved,true);
+        }
+        return $result+['done'=>$done,'tries'=>$tries];
+    }
+
+    private static function standings(array $people): array
+    {
+        $best=null;
+        $leaders=[];
+        foreach ($people as $person) {
+            foreach ($person['tries'] as $attempt) {
+                $rank=[$attempt['right'],-$attempt['elapsedMs']];
+                if ($best!==null && $rank<$best) continue;
+                if ($best===null || $rank>$best) { $best=$rank; $leaders=[]; }
+                $leaders[$person['employeeId']]=$person['name'];
+            }
+        }
+        return ['leaders'=>array_values($leaders),'exactTie'=>count($leaders)>1,
+                'complete'=>count(array_filter($people,static fn($p)=>!empty($p['done'])))===count($people)];
+    }
+}

@@ -1,10 +1,13 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/timed-quiz.php';
+
 // Keep the HR application and the portal SSO bridge on separate connections.
 // All stored wall times are CAT, including scheduled publication.
 final class HrNoticeBoard
 {
+    use HrTimedQuiz;
     private PDO $db;
     private int $uid;
     private int $employee;
@@ -55,6 +58,7 @@ final class HrNoticeBoard
             PRIMARY KEY (notice_id,employee_id), INDEX (employee_id,completed_at),
             FOREIGN KEY (notice_id) REFERENCES hr_board_notices(id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $this->initializeQuizzes();
     }
 
     private static function now(): string
@@ -111,15 +115,10 @@ final class HrNoticeBoard
         $content = [];
         if ($kind==='Choice') $content['options']=self::options($in['options']??null);
         if ($kind==='Quiz') {
-            $content['pass']=self::number($in['pass']??null,1,100);
-            $content['limit']=self::number($in['limit']??null,1,10);
-            $questions=$in['questions']??null;
-            if (!is_array($questions) || !$questions || count($questions)>30) throw new InvalidArgumentException('Use 1 to 30 quiz questions.');
-            foreach ($questions as $q) {
-                $opts=self::options($q['options']??null);
-                $content['questions'][]=['title'=>self::text($q['title']??null,220),'options'=>$opts,
-                    'correct'=>self::number($q['correct']??null,0,count($opts)-1)];
-            }
+            $content=self::quizContent($in);
+            if (!empty($in['adminNote'])) $content['adminNote']=self::text($in['adminNote'],1200);
+            if (!empty($content['seconds']) && $this->query("SELECT id FROM hr_board_notices WHERE kind='Quiz' AND title=? AND withdrawn_at IS NULL FOR UPDATE",[$title])->fetchColumn())
+                throw new DomainException('This quiz is already on the board.');
         }
         // Freeze the audience at creation. Later hires never inherit previous notices.
         $to=$in['who']??'';
@@ -132,6 +131,12 @@ final class HrNoticeBoard
             $targets[]=(int)$person['id'];
         }
         if (!$targets) throw new InvalidArgumentException('No active HR employee accounts match that selection.');
+        if (isset($in['expectedAudience'])) {
+            $expected=$in['expectedAudience'];
+            if (!is_array($expected)) throw new InvalidArgumentException('Check recipients.');
+            sort($expected);sort($targets);
+            if ($targets!==$expected) throw new DomainException('The audience changed. Check eligible employees again.');
+        }
         $this->query('INSERT INTO hr_board_notices (author,kind,title,message,audience,content,created_at,publish_at,due_at) VALUES (?,?,?,?,?,?,?,?,?)',
             [$this->uid,$kind,$title,$message,$label,json_encode($content,JSON_THROW_ON_ERROR),$now,$publish,$due]);
         $id=(int)$this->db->lastInsertId();
@@ -151,6 +156,7 @@ final class HrNoticeBoard
         $history=json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR);
         if (($in['version']??null)!==count($history)) throw new DomainException('A response has already been saved. Refresh the board.');
         $content=json_decode($row['content'],true,512,JSON_THROW_ON_ERROR);
+        if (!empty($content['seconds'])) throw new DomainException('Use Start Quiz for a timed quiz.');
         $attempt=['at'=>$now];
         $done=true;
         $picks=$in['picks']??null;
@@ -179,6 +185,8 @@ final class HrNoticeBoard
             $action=$in['action']??'';
             $now=self::now();
             if ($this->admin && $action==='create') $this->create($in,$now);
+            elseif ($this->admin && in_array($action,['draft','release_draft'],true)) $this->editDraft($in,$now);
+            elseif (!$this->admin && in_array($action,['start','answer','finish','reflect'],true)) $this->timedChange($in);
             elseif (!$this->admin && $action==='respond') $this->respond($in,$now);
             elseif ($this->admin && in_array($action,['withdraw','publish'],true)) {
                 $id=self::number($in['id']??null,1,PHP_INT_MAX);
@@ -197,16 +205,20 @@ final class HrNoticeBoard
     public function view(bool $popup=false): array
     {
         $now=self::now();
-        $result=['admin'=>$this->admin,'items'=>[],'now'=>$now];
+        $nowMs=self::clockMs();
+        $result=['admin'=>$this->admin,'items'=>[],'now'=>$now,'nowMs'=>$nowMs];
         if ($popup && $this->admin) return $result;
         if (!$this->admin && !$this->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
              AND table_name='hr_board_recipients'")->fetchColumn()) return $result;
-        if ($this->admin) $result['staff']=$this->staff();
+        if ($this->admin) {
+            $result['staff']=$this->staff();
+            $result['drafts']=$this->drafts();
+        }
         $where='n.withdrawn_at IS NULL';
         $args=[];
         if (!$this->admin) {
             $where.=' AND r.employee_id=?';$args[]=$this->employee;
-            if ($popup) {$where.=' AND n.publish_at<=? AND r.completed_at IS NULL';$args[]=$now;}
+            if ($popup) {$where.=' AND n.publish_at<=? AND (r.completed_at IS NULL OR r.completed_at>?)';$args[]=$now;$args[]=$now;}
         }
         $rows=$this->query("SELECT n.id,n.kind,n.title,n.message,n.audience,n.content,n.publish_at,n.due_at,
             r.employee_id,r.completed_at,r.attempts,CONCAT(e.first_name,' ',e.last_name) AS name
@@ -223,13 +235,32 @@ final class HrNoticeBoard
                 $items[$id]+=['body'=>$row['message'],'due'=>$row['due_at']];
                 if ($popup) continue;
                 $content=json_decode($row['content'],true,512,JSON_THROW_ON_ERROR);
-                foreach ($content['questions']??[] as $k=>$q) unset($content['questions'][$k]['correct']);
-                $items[$id]+=$content;
+                if (!$this->admin && !empty($content['seconds'])) {
+                    $items[$id]+=['seconds'=>$content['seconds'],'limit'=>$content['limit'],'count'=>count($content['questions'])];
+                } else {
+                    if (!$this->admin) unset($content['adminNote']);
+                    if (!$this->admin) foreach ($content['questions']??[] as $k=>$q) unset($content['questions'][$k]['correct'],$content['questions'][$k]['note']);
+                    $items[$id]+=$content;
+                }
                 if ($this->admin) $items[$id]['audience']=$row['audience'];
             }
-            $response=['done'=>$row['completed_at'],'tries'=>json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR)];
-            if ($this->admin) $items[$id]['people'][]=['name'=>$row['name']?:'Former employee']+$response;
+            if ($popup) continue;
+            $response=!empty($content['seconds'])?$this->timedResponse($row,$content,$nowMs):
+                ['done'=>$row['completed_at'],'tries'=>json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR)];
+            if ($this->admin) $items[$id]['people'][]=['employeeId'=>(int)$row['employee_id'],'name'=>$row['name']?:'Former employee']+$response;
             else $items[$id]+=$response;
+        }
+        if ($this->admin) foreach ($items as $id=>$item) {
+            if (empty($item['seconds'])) continue;
+            $items[$id]['standings']=self::standings($item['people']);
+            // The HR dashboard needs counts only, never a named feedback report.
+            foreach ($item['people'] as $index=>$person) {
+                foreach ($person['responses']??[] as $k=>$choice) {
+                    if ($choice===null) continue;
+                    $items[$id]['feedback'][$k][$choice]=($items[$id]['feedback'][$k][$choice]??0)+1;
+                }
+                unset($items[$id]['people'][$index]['responses']);
+            }
         }
         $result['items']=array_values($items);
         return $result;

@@ -1,0 +1,114 @@
+<?php
+declare(strict_types=1);
+// Included only by the isolated board test. Never read production users or keys.
+if (PHP_SAPI!=='cli'||!isset($admin,$a,$b,$db)) exit;
+function itemFor(HrNoticeBoard $board,int $id): array {
+    foreach($board->view()['items'] as $item) if ($item['id']===$id) return $item;
+    throw new RuntimeException('Test notice not found');
+}
+function fixtureTime(PDO $db,int $id,int $employee,int $elapsed,bool $finish=true): void {
+    $read=$db->prepare('SELECT attempts FROM hr_board_recipients WHERE notice_id=? AND employee_id=?');
+    $read->execute([$id,$employee]);
+    $history=json_decode($read->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+    $run=&$history[0];
+    if ($finish) {
+        $run['startedMs']=$run['submittedMs']-$elapsed;
+        $run['elapsedMs']=$elapsed;
+        $run['deadlineMs']=$run['startedMs']+120000;
+    } else {
+        $run['startedMs']=(int)(microtime(true)*1000)-$elapsed;
+        $run['deadlineMs']=$run['startedMs']+120000;
+        $run['submittedMs']=$run['deadlineMs'];
+        $run['at']=gmdate('Y-m-d H:i:s',intdiv($run['deadlineMs'],1000)+7200);
+    }
+    $db->prepare('UPDATE hr_board_recipients SET attempts=?,completed_at=? WHERE notice_id=? AND employee_id=?')
+        ->execute([json_encode($history),$run['at'],$id,$employee]);
+}
+$sample=['kind'=>'Quiz','title'=>'Fixture timed quiz','body'=>'Sample message','who'=>'all','seconds'=>120,'limit'=>1,
+    'adminNote'=>'Private scope','pass'=>100,'questions'=>array_fill(0,10,['title'=>'Hidden until started','options'=>['Blue','Red'],'correct'=>1,'note'=>'Private']),
+    'reflections'=>array_fill(0,2,['title'=>'Optional input','options'=>['One','Two','Three','Four']])];
+$admin->change(['action'=>'draft']+$sample);
+$draft=$admin->view()['drafts'][0];
+checkBoard(empty($a->view()['items'])&&!isset($a->view()['drafts']));
+$admin->change(['action'=>'draft']+$draft);
+deniedBoard(fn()=>$admin->change(['action'=>'draft']+$draft));
+checkBoard(count($admin->view()['drafts'])===1);
+$draft=$admin->view()['drafts'][0];
+$schedule=['action'=>'release_draft','release'=>'2099-12-16T08:15','expectedAudience'=>[22,33]]+$draft;
+deniedBoard(fn()=>$admin->change(['expectedAudience'=>[22]]+$schedule));
+$admin->change($schedule);
+deniedBoard(fn()=>$admin->change($schedule));
+$id=$admin->view()['items'][0]['id'];
+checkBoard($admin->view()['drafts']===[]&&itemFor($a,$id)['scheduled']);
+$start=['action'=>'start','id'=>$id,'version'=>0];
+deniedBoard(fn()=>$a->change($start));
+$admin->change(['action'=>'publish','id'=>$id]);
+foreach([$a->view(),$a->view(true),$b->view()] as $view) {
+    foreach(['Hidden until started','"correct"','Private','"standings"','Optional input','"running"'] as $needle)
+        checkBoard(strpos(json_encode($view),$needle)===false);
+}
+deniedBoard(fn()=>$a->change(['action'=>'respond','picks'=>array_fill(0,10,1)]+$start));
+deniedBoard(fn()=>$b->change(['action'=>'reflect','choices'=>[1,1]]+$start));
+$a->change($start);
+usleep(30000);
+$b->change($start);
+$one=itemFor($a,$id);
+$two=itemFor($b,$id);
+checkBoard($one['running']['startedMs']<$two['running']['startedMs']);
+foreach([$one,$two] as $o) {
+    checkBoard($o['running']['deadlineMs']-$o['running']['startedMs']===120000);
+    checkBoard(count($o['questions'])===10&&!isset($o['standings'],$o['reflections']));
+    checkBoard(!preg_match('/"correct"|Private|"right"|Optional input/',json_encode($o)));
+}
+deniedBoard(fn()=>$a->change($start));
+foreach ([$a,$b] as $who) {
+    for($i=0;$i<10;$i++){
+        $change=['action'=>'answer','revision'=>$i,'question'=>$i,'choice'=>($who===$b&&$i===9?0:1)]+$start;
+        $who->change($change);
+        deniedBoard(fn()=>$who->change($change));
+    }
+    $again=itemFor($who,$id);
+    checkBoard($again['running']['picks'][0]===1 && $again['running']['deadlineMs']===($who===$a?$one:$two)['running']['deadlineMs']);
+    $finish=['action'=>'finish','revision'=>10,'score'=>100,'elapsedMs'=>0]+$start;
+    $who->change($finish);
+    deniedBoard(fn()=>$who->change($finish));
+    deniedBoard(fn()=>$who->change($start));
+}
+checkBoard(itemFor($b,$id)['tries'][0]['right']===9);
+fixtureTime($db,$id,22,70000);fixtureTime($db,$id,33,30000);
+checkBoard(itemFor($admin,$id)['standings']['leaders']===['Test A']);
+$old=itemFor($a,$id);
+$a->change(['action'=>'reflect','choices'=>[null,2]]+$start);
+$b->change(['action'=>'reflect','choices'=>[null,null]]+$start);
+checkBoard(itemFor($a,$id)['tries']===$old['tries']&&!isset(itemFor($a,$id)['reflections']));
+checkBoard(itemFor($admin,$id)['standings']['leaders']===['Test A']);
+checkBoard(!isset(itemFor($b,$id)['standings']));
+$review=itemFor($admin,$id);
+checkBoard($review['adminNote']==='Private scope' && $review['feedback'][1][2]===1);
+checkBoard(!isset($review['people'][0]['responses']) && !isset(itemFor($a,$id)['feedback']));
+$admin->change(['action'=>'create','title'=>'Perfect score']+$sample);
+$id=$admin->view()['items'][0]['id'];
+foreach ([$a,$b] as $who) {
+    $start=['action'=>'start','id'=>$id,'version'=>0];$who->change($start);
+    for($i=0;$i<10;$i++)$who->change(['action'=>'answer','revision'=>$i,'question'=>$i,'choice'=>1]+$start);
+    $who->change(['action'=>'finish','revision'=>10]+$start);
+}
+fixtureTime($db,$id,22,70000);fixtureTime($db,$id,33,50000);
+checkBoard(itemFor($admin,$id)['standings']['leaders']===['Test B']);
+fixtureTime($db,$id,22,50000);
+$rank=itemFor($admin,$id)['standings'];
+checkBoard($rank['exactTie']&&count($rank['leaders'])===2);
+$admin->change(['action'=>'create','title'=>'Expiry']+$sample);
+$id=$admin->view()['items'][0]['id'];
+$start=['action'=>'start','id'=>$id,'version'=>0];
+$a->change($start);
+$a->change(['action'=>'answer','revision'=>0,'question'=>0,'choice'=>1]+$start);
+fixtureTime($db,$id,22,121000,false);
+deniedBoard(fn()=>$a->change(['action'=>'answer','revision'=>1,'question'=>1,'choice'=>1]+$start));
+deniedBoard(fn()=>$a->change(['action'=>'finish','revision'=>1]+$start));
+deniedBoard(fn()=>$a->change($start));
+$expired=itemFor($a,$id);
+$run=$expired['tries'][0];
+checkBoard($run['auto']&&$run['right']===1&&$run['elapsedMs']===120000&&$run['submittedMs']===$run['deadlineMs']);
+checkBoard(count($expired['tries'])===1&&$expired['done']&&$expired===itemFor($a,$id)&&count($expired['reflections'])===2);
+echo "Verified server deadlines, saves, expiry, privacy, ranking, exact ties, draft locks and optional feedback.\n";

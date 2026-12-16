@@ -1,0 +1,76 @@
+"""Publish the timed quiz upgrade on top of the existing Notice Board."""
+from pathlib import Path
+import os,ftplib,socket,ssl,time,subprocess,runpy,zipfile
+board=runpy.run_path('scripts/hr-board-release.py')
+digest,read,replace=(board[k] for k in ('digest','read','replace'))
+HR='apps/hr-portal/'
+NEW=[HR+'includes/timed-quiz.php']
+BASELINES={
+    'apps/hr-portal/includes/notice-board.css':'8769365567f63f25f3cdb00cf063bdb3142a1568785108a52a85a778d3c530d5',
+    'apps/hr-portal/includes/notice-board.js':'37ffde6c6aa767f4a6975c96f6f6373e9ca68c5fff5de55b74e673f39912b556',
+    'apps/hr-portal/includes/notice-board.php':'4462d689826f170fd237a4f16cdda0b98b86218b66b4e3040021f678d6774ad1',
+}
+HOOKS=list(BASELINES)
+def check_http(wanted):
+    base='https://portal.hambelelaorganic.com/'
+    for path in HOOKS[:2]:
+        body=subprocess.check_output(['curl','--retry','2','--max-time','15','-fsS',base+path+'?release='+os.environ['GITHUB_SHA']])
+        if digest(body)!=digest(wanted[path]):raise RuntimeError('Asset mismatch '+path)
+    for path in ('index.php',HR+'portal-login.php?hr_board=peek',HR+'notice-board.php',HR+'notice-board.php?api=1',HR+'self-service.php'):
+        code=subprocess.check_output(['curl','--max-time','15','-sS','-o','/dev/null','-w','%{response_code}',base+path])
+        if code not in (b'302',b'303'):raise RuntimeError('Login check '+path+': '+code.decode())
+    print('Public assets and anonymous login redirects verified')
+
+def release(ftp):
+    before={p:read(ftp,p) for p in HOOKS+NEW}
+    for p,h in BASELINES.items():
+        if not before[p] or digest(before[p]) not in (h,digest(Path(p).read_bytes())):raise RuntimeError('Live baseline changed '+p)
+    for p in NEW:
+        if before[p] not in (None,Path(p).read_bytes()):raise RuntimeError('File exists '+p)
+    wanted={p:Path(p).read_bytes() for p in NEW+HOOKS}
+    for p,b in wanted.items():
+        if p.endswith('.php'):
+            result=subprocess.run(['php','-l'],input=b,capture_output=True)
+            if result.returncode:raise RuntimeError('PHP lint failed '+p)
+    print('Verified all production baselines and syntax',flush=True)
+    with zipfile.ZipFile('hr-notice-backup.zip','w',zipfile.ZIP_DEFLATED) as z:
+        for p in HOOKS:z.writestr(p,before[p])
+        z.writestr('new-files.txt','\n'.join(NEW))
+    touched=[]
+    try:
+        for path,new in wanted.items():
+            if before[path]==new:continue
+            touched.append(path)
+            replace(ftp,path,before[path],new)
+            if read(ftp,path)!=new:raise RuntimeError('Readback failed '+path)
+            print('Verified',path,digest(new),flush=True)
+        check_http(wanted)
+    except Exception:
+        failed=[]
+        for path in reversed(touched):
+            try:
+                current=read(ftp,path)
+                if current==before[path]:continue
+                if current!=wanted[path]:raise RuntimeError('Concurrent edit')
+                replace(ftp,path,current,before[path])
+                if read(ftp,path)!=before[path]:raise RuntimeError('Restore failed')
+            except Exception: failed.append(path)
+        if failed:raise RuntimeError('Rollback needs review: '+', '.join(failed))
+        print('Restored prior files')
+        raise
+    print('Verified timed quiz upgrade')
+
+if __name__=='__main__':
+    host=os.environ['FTP_SERVER']
+    canonical='s11745.sgp1.stableserver.net'
+    if set(socket.gethostbyname_ex(host)[2]) & set(socket.gethostbyname_ex(canonical)[2]):host=canonical
+    for attempt in range(3):
+        try:
+            ftp=ftplib.FTP_TLS(host,context=ssl.create_default_context(),timeout=15)
+            ftp.login(os.environ['FTP_USERNAME'],os.environ['FTP_PASSWORD'])
+            ftp.prot_p()
+            break
+        except (OSError,ftplib.error_temp):
+            if attempt==2:raise
+            time.sleep(5)
+    with ftp:release(ftp)
