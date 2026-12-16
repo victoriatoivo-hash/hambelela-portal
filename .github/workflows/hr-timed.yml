@@ -35,8 +35,8 @@ jobs:
           sudo systemctl start mysql
           MYSQL_PWD="$TEST_MYSQL_PASSWORD" mysql -uroot -e "CREATE DATABASE hr_board_test CHARACTER SET utf8mb4"
           php tests/hr-board.php
-      - name: Check current HR quiz
-        if: github.event_name == 'push' && github.event.before == '755f34666b311390befa3ffdbdfad2493f52ed6f' && github.event.head_commit.message == 'Validate current HR quiz scoring state' && github.ref == 'refs/heads/codex/hr-timed-competition'
+      - name: Apply approved scoring correction and verify snapshot
+        if: github.event_name == 'push' && github.event.before == '79a18a59e9745a645d497027a78386cd93bb8e90' && github.event.head_commit.message == 'Apply verified scoring correction to current HR quiz' && github.ref == 'refs/heads/codex/hr-timed-competition'
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
