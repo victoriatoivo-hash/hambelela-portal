@@ -6,11 +6,11 @@ digest,read,replace=(board[k] for k in ('digest','read','replace'))
 HR='apps/hr-portal/'
 NEW=[]
 BASELINES={
-    'apps/hr-portal/includes/notice-board.css': '1ff4bb0868a99a577493e13ad644419bb3df99046d0abe7b26451a7492011f0f',
-    'apps/hr-portal/includes/notice-board.js': '3007126f8b3c5ea5bdd7e1d5c9fbe3d33a1ee34ec9dc85d080d4473396bf93db',
-    'apps/hr-portal/includes/timed-quiz.php': 'c7f54da6fa9e98367fb94b7016bab1445be43a3bf71bc93912369cf90ec30f58',
-    'apps/hr-portal/includes/notice-board.php': 'eb6bbccd8c1acbb19c4880aac6d940ab84c597c7802521725864b9884a384eac',
-    'apps/hr-portal/notice-board.php': '1343a631a4f280312c914bfb4caaf674decd0e8c03f20aabf465e04c82b9f598',
+    'apps/hr-portal/includes/notice-board.css': 'af94207dc4f165ad1a7e0c078898115395926c71ebd0c4e491d1322bed06640b',
+    'apps/hr-portal/includes/notice-board.js': '7af9987b04c152dba5731c61e4fc6d29b63c0a309a6fcdf6d81b2aafc32e4926',
+    'apps/hr-portal/includes/timed-quiz.php': 'cfae6eb4312c4cc551cbfdd9cc35a3c482c1c95c3c369106f8559d335562d95f',
+    'apps/hr-portal/includes/notice-board.php': '685ebcd14ce504e4725d29eff797c99594ff09da7347995389675a81ed9ee00e',
+    'apps/hr-portal/notice-board.php': '3d35bf3fed851bf6a3e3ee3f4d60ff8f82b67a95bf3be3c92717309c5d23e22c',
     'apps/hr-portal/includes/driver-widget.php': '137e06ca6ca9936ec1d61fa444612dca92bfe0ff5df9a7b596a9a0127192c81f',
 }
 LOGIN=HR+'portal-login.php'
