@@ -79,30 +79,28 @@ try {
     $matches=array_values(array_filter($accounts,static fn($a)=>$match($a['full_name'])));
     $profiles=$get($hrDb,"SELECT id,CONCAT(first_name,' ',last_name) AS name,status,job_title FROM employees");
     $people=array_values(array_filter($profiles,static fn($a)=>$match($a['name'])));
-    $report=['driverMatches'=>count($matches),'hrMatches'=>count($people)];
-    if(count($matches)===1){
-        $person=$matches[0];
-        $links=$get($portal,"SELECT active,hr_employee_id FROM employee_user_links WHERE portal_user_id=?",[$person['id']]);
-        $report+=['portal'=>$person['status'],'assigned'=>(bool)$person['assigned'],'links'=>count($links),'linked'=>!empty($links[0]['active'])];
-        if ($links && !$people) $people=array_values(array_filter($profiles,static fn($e)=>$e['id']==$links[0]['hr_employee_id']));
+    $report=['matched'=>count($matches)===1 && count($people)===1];
+    if ($report['matched']) {
+        $p=$get($portal,"SELECT full_name,phone,email FROM ops_employees WHERE id=?",[$matches[0]['id']])[0];
+        $e=$get($hrDb,"SELECT CONCAT(first_name,' ',last_name) AS name,phone,email FROM employees WHERE id=?",[$people[0]['id']])[0];
+        $parts=static fn($name)=>preg_split('/[^a-z]+/',strtolower(trim($name)),-1,PREG_SPLIT_NO_EMPTY);
+        $a=$parts($p['full_name']);$b=$parts($e['name']);
+        $normalize=static function($tel) {
+            $tel=preg_replace('/[^0-9]/','',(string)$tel);
+            return preg_replace('/^(?:00264|264|0)/','',$tel);
+        };
+        $phone=$normalize($p['phone']);
+        $report+=['names'=>[count($a),count($b)],'common'=>count(array_intersect($a,$b)),
+            'firstSame'=>$a[0]===$b[0],'lastSame'=>end($a)===end($b),'portalPhone'=>strlen($phone)>=8,'hrPhone'=>strlen($normalize($e['phone']))>=8,
+            'samePhone'=>strlen($phone)>=8 && $phone===$normalize($e['phone']),
+            'emailValid'=>(bool)filter_var($e['email'],FILTER_VALIDATE_EMAIL),
+            'sameEmail'=>!empty($p['email'])&&strcasecmp(trim($e['email']),trim($p['email']))===0,
+            'portalUnique'=>count(array_filter($get($portal,"SELECT phone FROM ops_employees WHERE status='active'"),static fn($r)=>$normalize($r['phone'])===$phone))===1,
+            'hrUnique'=>count(array_filter($get($hrDb,"SELECT phone FROM employees WHERE status='active'"),static fn($r)=>$normalize($r['phone'])===$phone))===1];
     }
-    if(count($people)===1){
-        $e=$people[0];
-        $users=$get($hrDb,"SELECT role,active FROM users WHERE employee_id=?",[$e['id']]);
-        $others=$get($portal,"SELECT portal_user_id FROM employee_user_links WHERE hr_employee_id=? AND active=1",[$e['id']]);
-        $report+=['hr'=>$e['status'],'driverTitle'=>stripos((string)$e['job_title'],'driver')!==false,'users'=>count($users),
-           'userActive'=>!empty($users[0]['active']),'employee'=>($users[0]['role']??'')==='employee',
-           'otherLinks'=>count($others),'sameLink'=>isset($links[0])&&$links[0]['hr_employee_id']==$e['id']];
-        if(isset($person)){
-            $report['sameName']=strcasecmp(trim($person['full_name']),trim($e['name']))===0;
-            if (is_file(__DIR__.'/shared/hr-access.php')) {
-                require_once __DIR__.'/shared/hr-access.php';
-                $result=hr_access_health($portal,$hrDb,(int)$person['id'],(int)$e['id']);
-                $report['health']=$result['state'];
-                if ($result['state']==='conflict')$report['cause']=substr($result['detail'],0,70);
-            }
-        }
-    }
+    $report['dashboard']=is_file(__DIR__.'/shared/delivery/dashboard/View.php') && hash_file('sha256',__DIR__.'/shared/delivery/dashboard/View.php')==='74534efc1f9cdfc93a8aef49d73879b332ca1d474af3b84e95356830e531adfa';
+    $report['driverUI']=strpos(file_get_contents(__DIR__.'/index.php'),'DriverDashboard.php')!==false;
+    $report['hrHook']=strpos(file_get_contents(__DIR__.'/shared/ess-dashboard.php'),'notice-board.js')!==false;
     if(!openssl_public_encrypt(json_encode($report),$sealed,'-----BEGIN PUBLIC KEY-----
 MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAyPMRq+IjVMOSiCmqCRll
 IfGoe4cB740OftLKfHGXrIQnzkcGrOcEw0ogIC5kFkMeiqmu6l6eU97FAaUA7o8R
