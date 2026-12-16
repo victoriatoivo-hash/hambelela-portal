@@ -61,7 +61,7 @@ if __name__=='__main__':
     if set(socket.gethostbyname_ex(host)[2]) & set(socket.gethostbyname_ex(canonical)[2]):host=canonical
     for attempt in range(3):
         try:
-            ftp=ftplib.FTP_TLS(host,context=ssl.create_default_context(),timeout=30)
+            ftp=ftplib.FTP_TLS(host,context=ssl.create_default_context(),timeout=12)
             ftp.login(os.environ['FTP_USERNAME'],os.environ['FTP_PASSWORD'])
             ftp.prot_p()
             break

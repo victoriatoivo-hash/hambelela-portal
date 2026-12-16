@@ -1,4 +1,4 @@
-name: Verify notice audience and sale coverage
+name: Check HR audience and sale coverage
 on:
   push:
     branches: [codex/hr-timed-competition]
