@@ -7,10 +7,10 @@ HR='apps/hr-portal/'
 NEW=[]
 BASELINES={
     'apps/hr-portal/includes/notice-board.css': '496c38149b36d0a16cf09f3c1614d534321e5e8eceed5b944c48e7cef6e440f0',
-    'apps/hr-portal/includes/notice-board.js': '5474e7e949ea58e7abba90f1ad569fbbf3482d8be932b5c67f02e3db56805efa',
+    'apps/hr-portal/includes/notice-board.js': '2d73741c067d7d34e1bd9ba0897972ec967a3b86e2e3b65fff575d2c39574df1',
     'apps/hr-portal/includes/timed-quiz.php': '4e5dde4ed6c691726e9c9bdafa0326de41a4255aa7b898ec2720b2dca54c20ef',
     'apps/hr-portal/includes/notice-board.php': '9aed71955a32bab94c9c069cee6ca8dc133ff337cbc009b731f86daaf4c6773e',
-    'apps/hr-portal/notice-board.php': 'cb2e2c07f4e259e3095827babb76ecd9830652bd8bef601f6c3f95ea7da823de',
+    'apps/hr-portal/notice-board.php': '1343a631a4f280312c914bfb4caaf674decd0e8c03f20aabf465e04c82b9f598',
 }
 HOOKS=list(BASELINES)
 def check_http(wanted):
@@ -29,14 +29,38 @@ def release(ftp):
         if not before[p] or digest(before[p]) not in (h,digest(Path(p).read_bytes())):raise RuntimeError('Live baseline changed '+p)
     for p in NEW:
         if before[p] not in (None,Path(p).read_bytes()):raise RuntimeError('File exists '+p)
-    wanted={p:Path(p).read_bytes() for p in NEW+list(reversed(HOOKS))}
+    wanted={p:Path(p).read_bytes() for p in NEW+HOOKS}
     for p,b in wanted.items():
         if p.endswith('.php'):
             result=subprocess.run(['php','-l'],input=b,capture_output=True)
             if result.returncode:raise RuntimeError('PHP lint failed '+p)
     print('Verified all production baselines and syntax',flush=True)
-    if before!=wanted:raise RuntimeError('Not the same HR code')
-    runpy.run_path('scripts/hr-invite.py')['deliver'](ftp,'verify')
+    with zipfile.ZipFile('hr-notice-backup.zip','w',zipfile.ZIP_DEFLATED) as z:
+        for p in HOOKS:z.writestr(p,before[p])
+        z.writestr('new-files.txt','\n'.join(NEW))
+    touched=[]
+    try:
+        for path,new in wanted.items():
+            if before[path]==new:continue
+            touched.append(path)
+            replace(ftp,path,before[path],new)
+            if read(ftp,path)!=new:raise RuntimeError('Readback failed '+path)
+            print('Verified',path,digest(new),flush=True)
+        check_http(wanted)
+    except Exception:
+        failed=[]
+        for path in reversed(touched):
+            try:
+                current=read(ftp,path)
+                if current==before[path]:continue
+                if current!=wanted[path]:raise RuntimeError('Concurrent edit')
+                replace(ftp,path,current,before[path])
+                if read(ftp,path)!=before[path]:raise RuntimeError('Restore failed')
+            except Exception: failed.append(path)
+        if failed:raise RuntimeError('Rollback needs review: '+', '.join(failed))
+        print('Restored prior files')
+        raise
+    print('Verified timed quiz upgrade')
 
 if __name__=='__main__':
     host=os.environ['FTP_SERVER']
