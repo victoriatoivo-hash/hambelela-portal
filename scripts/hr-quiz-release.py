@@ -4,13 +4,14 @@ import os,ftplib,socket,ssl,time,subprocess,runpy,zipfile
 board=runpy.run_path('scripts/hr-board-release.py')
 digest,read,replace=(board[k] for k in ('digest','read','replace'))
 HR='apps/hr-portal/'
-NEW=[HR+'includes/driver-widget.php']
+NEW=[]
 BASELINES={
     'apps/hr-portal/includes/notice-board.css': '496c38149b36d0a16cf09f3c1614d534321e5e8eceed5b944c48e7cef6e440f0',
-    'apps/hr-portal/includes/notice-board.js': '95fef7409e58d82090b78b33cebc6938ac94e6234f3ae412f372e4936f9521e8',
+    'apps/hr-portal/includes/notice-board.js': '840d892afd556aff504f8a2100c175ea310a0bdfa304d648c9680b8e44f7335f',
     'apps/hr-portal/includes/timed-quiz.php': '4c9c6ac3fb5298c2e9f3844a1605b73beb3338c2641db76d87ddb9740252d360',
-    'apps/hr-portal/includes/notice-board.php': '672617393173df1ac2094dc35e323c5d42a5f03c43ec0b360d3c7485c3ca5ba1',
+    'apps/hr-portal/includes/notice-board.php': 'eb6bbccd8c1acbb19c4880aac6d940ab84c597c7802521725864b9884a384eac',
     'apps/hr-portal/notice-board.php': '1343a631a4f280312c914bfb4caaf674decd0e8c03f20aabf465e04c82b9f598',
+    'apps/hr-portal/includes/driver-widget.php': '137e06ca6ca9936ec1d61fa444612dca92bfe0ff5df9a7b596a9a0127192c81f',
 }
 LOGIN=HR+'portal-login.php'
 DRIVER='shared/delivery/dashboard/View.php'
@@ -23,10 +24,12 @@ def overlay(p,body):
         addition=local[local.index('    // The driver dashboard uses'):local.index(anchor)]
     else:
         anchor='<section class="ho-driver-dashboard__card ho-driver-dashboard__cash-home">'
-        addition="<?php if (!"+chr(36)+"local) require BASE_PATH.'/apps/hr-portal/includes/driver-widget.php'; ?>\n"
+        addition="<?php if (!$local) require BASE_PATH.'/apps/hr-portal/includes/driver-widget.php'; ?>\n"
         if digest(source.replace(addition,'').encode())!='74534efc1f9cdfc93a8aef49d73879b332ca1d474af3b84e95356830e531adfa': raise RuntimeError('Dashboard changed')
     if source.count(anchor)!=1:raise RuntimeError('Unexpected live hook '+p)
     if addition in source:return body
+    if (p==LOGIN and '// End driver notice board.' in source) or (p==DRIVER and 'driver-widget.php' in source):
+        raise RuntimeError('Existing driver notice hook differs: '+p)
     source=source.replace(anchor,addition+anchor)
     return (source.replace('\n','\r\n') if b'\r\n' in body else source).encode()
 
@@ -56,8 +59,6 @@ def release(ftp):
     with zipfile.ZipFile('hr-notice-backup.zip','w',zipfile.ZIP_DEFLATED) as z:
         for p in HOOKS:z.writestr(p,before[p])
         z.writestr('new-files.txt','\n'.join(NEW))
-    deliver=runpy.run_path('scripts/hr-check.py')['deliver']
-    deliver(ftp,'schema')
     touched=[]
     try:
         for path,new in wanted.items():
@@ -80,8 +81,7 @@ def release(ftp):
         if failed:raise RuntimeError('Rollback needs review: '+', '.join(failed))
         print('Restored prior files')
         raise
-    deliver(ftp,'enable')
-    print('Verified driver-only HR notice registration')
+    print('Verified HR notice release')
 
 if __name__=='__main__':
     host=os.environ['FTP_SERVER']
