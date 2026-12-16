@@ -2,6 +2,7 @@
 'use strict'
 const script=document.currentScript
 const popup=script.dataset.popup==='1'
+const selfService=!popup&&location.pathname.endsWith('/self-service.php')
 const base=new URL('../',script.src)
 const url=path=>new URL(path,base).href
 const host=popup?document.createElement('div'):document.getElementById('hr-notice-board')
@@ -127,8 +128,18 @@ async function checkPopup(){
  if(checkingPopup||busy||popupBlocked())return
  checkingPopup=true
  try{
-  if(!await request()||popupBlocked())return
-  const pending=data.filter(n=>!wasShown(n))
+  let pending
+  if(popup){
+   if(!await request()||popupBlocked())return
+   pending=data.filter(n=>!wasShown(n))
+  }else{
+   // Staff may go directly to HR without a linked Business Portal session.
+   const response=await fetch(url('notice-board.php?api=1&invites=1'),{credentials:'same-origin',cache:'no-store',redirect:'error'})
+   if(!response.ok)return
+   const notices=await response.json()
+   if(popupBlocked()||busy||notices.admin)return
+   pending=notices.items.filter(n=>n.timedInvite)
+  }
   if(!pending.length)return
   const quiz=pending.find(n=>n.timedInvite)
   let reservation
@@ -138,6 +149,8 @@ async function checkPopup(){
   }
   list=quiz?[quiz]:pending;position=0;mode='employee';display()
   if(quiz)void recordActivity('shownPopup',quiz.id,reservation)
+ }catch{
+  // A missed check is retried on focus or at the next interval.
  }finally{checkingPopup=false}
 }
 function groupsForMe(){
@@ -451,7 +464,7 @@ function display(){
  const n=list[position],preview=mode==='preview',done=!preview&&n.done&&when(n.done)
  if(n.seconds&&!preview&&mode!=='employee'){quizDisplay(n);return}
  const tools=list.length>1?`<div class="pager"><button type="button" aria-label="Previous notice" data-do="prev"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iChevronLeft"/></svg></button>${position+1} of ${list.length}<button type="button" aria-label="Next notice" data-do="next"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iChevronRight"/></svg></button></div>`:''
- const controls=mode==='employee'?'<button type="button" data-do="later" class="btn">${n.timedInvite?"Later":"Remind me later"}</button><button type="button" class="btn primary" data-do="openhr">Open in HR <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iArrowRight"/></svg></button>':preview?'<button type="button" data-do="close" class="btn">Back to HR</button>':done?'<button type="button" data-do="close" class="btn">Close</button>':`<button type="button" data-do="later" class="btn">Later</button><button class="btn primary" data-do="done"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iCheck"/></svg> ${{Choice:'Send response',Quiz:'Submit quiz',Announcement:'Acknowledge',Task:'Mark as done'}[n.kind]}</button>`
+ const controls=mode==='employee'?`<button type="button" data-do="later" class="btn">${n.timedInvite?"Later":"Remind me later"}</button><button type="button" class="btn primary" data-do="openhr">${popup?"Open in HR":"Open quiz"} <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iArrowRight"/></svg></button>`:preview?'<button type="button" data-do="close" class="btn">Back to HR</button>':done?'<button type="button" data-do="close" class="btn">Close</button>':`<button type="button" data-do="later" class="btn">Later</button><button class="btn primary" data-do="done"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iCheck"/></svg> ${{Choice:'Send response',Quiz:'Submit quiz',Announcement:'Acknowledge',Task:'Mark as done'}[n.kind]}</button>`
  let details=''
  if(done)details=`<div class="answer"><b>${n.kind==='Choice'?'You selected · ':''}${safe(result(n))}</b><p>${done}</p></div>`
  if(n.quizResult)details+=publicResult(n.quizResult,true)
@@ -630,20 +643,23 @@ root.addEventListener('click',async e=>{
   case 'confirm':
    if(await request({action:mode,id:data[i].id})){flash=mode==='publish'?'Notice published.':'Notice withdrawn.';closePanel();render()}
    break
-  case 'openhr':location.assign(url('portal-login.php?notice='+list[position].id));break
+  case 'openhr':location.assign(url((popup?'portal-login.php':'notice-board.php')+'?notice='+list[position].id));break
   case 'later':case 'close':closePanel();break
   case 'prev':case 'next':position=(position+(action==='next'?1:-1)+list.length)%list.length;display();break
  }
 })
 $('#layer').addEventListener('cancel',e=>{e.preventDefault();if(!busy)closePanel()})
 
-async function start(){
- if(popup){
+function watchInvitations(){
   document.addEventListener('visibilitychange',checkPopup)
   window.addEventListener('focus',checkPopup)
   window.addEventListener('pageshow',e=>{if(e.persisted)void checkPopup()})
   setInterval(checkPopup,20000)
-  await checkPopup()
+  void checkPopup()
+}
+async function start(){
+ if(popup){
+  watchInvitations()
  }else{
   if(!await request())return
   if(admin){
@@ -659,6 +675,7 @@ async function start(){
   }else{
    const index=data.findIndex(n=>n.id===selected)
    if(index!==-1)read(index)
+   if(selfService)watchInvitations()
   }
  }
 }

@@ -25,7 +25,7 @@ try {
             $request=json_decode(file_get_contents('php://input'),true,16);
             if (!is_array($request)) throw new InvalidArgumentException('Invalid notice request.');
             $service->change($request);
-            if (($request['action']??'')==='opened') {
+            if (in_array($request['action']??'', ['opened','reservePopup','shownPopup'], true)) {
                 echo json_encode(['ok'=>true]);exit;
             }
         } elseif ($_SERVER['REQUEST_METHOD']==='GET') {
@@ -34,7 +34,8 @@ try {
             http_response_code(405);exit;
         }
         if (empty($_SESSION[$tokenKey])) $_SESSION[$tokenKey]=bin2hex(random_bytes(32));
-        echo json_encode($service->view()+['token'=>$_SESSION[$tokenKey]],JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        $invites=!$admin && $_SERVER['REQUEST_METHOD']==='GET' && isset($_GET['invites']);
+        echo json_encode($service->view($invites)+['token'=>$_SESSION[$tokenKey]],JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
 } catch (Throwable $e) {

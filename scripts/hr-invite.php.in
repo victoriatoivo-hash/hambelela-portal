@@ -44,7 +44,7 @@ try {
         if ($rawLink->fetchColumn()) $stats['pendingWithLink']++;
         if (count($mapped)===1) $stats['pendingWithPortal']++;
     }
-    $alerts=db()->query("SELECT COUNT(*) alerts, COUNT(nr.delivered_at) delivered,COUNT(nr.read_at) readCount
+    $alerts=db()->query("SELECT COUNT(*) AS alerts
         FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id
         WHERE n.deduplication_key='hr_board_quiz_2_reminder_20261216'")->fetch(PDO::FETCH_ASSOC);
     foreach ($alerts as $k=>$v) $stats[$k]=(int)$v;

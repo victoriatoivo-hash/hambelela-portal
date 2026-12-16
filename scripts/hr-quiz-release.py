@@ -6,27 +6,13 @@ digest,read,replace=(board[k] for k in ('digest','read','replace'))
 HR='apps/hr-portal/'
 NEW=[]
 BASELINES={
-    'apps/hr-portal/includes/notice-board.css': '5de21aa53a4a115790f3d50c05a7c4380dc1eff91f65886f9f8d4543139805b7',
-    'apps/hr-portal/includes/notice-board.js': 'f3d3e219d11a57e4b4c3f6d56f1f8e7c3713316efbb4d54db0000c26710c5585',
-    'apps/hr-portal/includes/timed-quiz.php': '75acf193f1f35ad8f87334e42719ad77bf9aa0c15b5b34d848f316c2c07281d1',
-    'apps/hr-portal/includes/notice-board.php': '0d50d5531e8c7f68a15aec41ce95e762a9ef6207b2ed57ea20f95fc17a83a0df',
-    'apps/hr-portal/notice-board.php': 'b3cddfadb0d154bf8bd656b19d93c998d70f22a3542359065ec7e631f5596a9b',
+    'apps/hr-portal/includes/notice-board.css': '496c38149b36d0a16cf09f3c1614d534321e5e8eceed5b944c48e7cef6e440f0',
+    'apps/hr-portal/includes/notice-board.js': '5474e7e949ea58e7abba90f1ad569fbbf3482d8be932b5c67f02e3db56805efa',
+    'apps/hr-portal/includes/timed-quiz.php': '4e5dde4ed6c691726e9c9bdafa0326de41a4255aa7b898ec2720b2dca54c20ef',
+    'apps/hr-portal/includes/notice-board.php': '9aed71955a32bab94c9c069cee6ca8dc133ff337cbc009b731f86daaf4c6773e',
+    'apps/hr-portal/notice-board.php': 'cb2e2c07f4e259e3095827babb76ecd9830652bd8bef601f6c3f95ea7da823de',
 }
-PRIOR={'apps/hr-portal/portal-login.php': "    // HR notice peek uses the verified account without changing the HR session.\n    if (($_GET['hr_board'] ?? '') === 'peek') {\n        header('Cache-Control: private, no-store');\n        header('Content-Type: application/json; charset=utf-8');\n        header('X-Content-Type-Options: nosniff');\n        if ($canManageHr || $account['role'] !== 'employee') {\n            http_response_code(403);\n            exit;\n        }\n        session_write_close();\n        require_once __DIR__.'/includes/notice-board.php';\n        $noticeBoard = new HrNoticeBoard($hrDb, [\n            'id' => (int)$account['id'], 'role' => 'employee', 'emp_id' => (int)$account['employee_id']\n        ]);\n        echo json_encode($noticeBoard->view(true), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);\n        exit;\n    }\n    // End HR notice peek.", 'shared/ess-dashboard.php': '<script defer data-popup="1" data-session="<?= hash(\'sha256\', $_SESSION[\'user\'][\'id\'].\'|\'.($_SESSION[\'authenticated_at\'] ?? \'\')) ?>" src="<?= BASE_URL ?>/apps/hr-portal/includes/notice-board.js?v=1"></script>'}
-HOOKS=list(BASELINES)+list(PRIOR)
-def overlay(p,b):
-    old=b.decode().replace('\r\n','\n')
-    src=Path(p).read_text()
-    if p.endswith('portal-login.php'):
-        end='    // End HR notice peek.'
-        hook=src[src.index('    // HR notice peek'):src.index(end)+len(end)]
-    else:
-        hook=next(line for line in src.splitlines() if '<script defer data-popup="1"' in line)
-    if old.count(hook)==1:return b
-    if old.count(PRIOR[p])!=1:raise RuntimeError('Changed live HR hook '+p)
-    result=old.replace(PRIOR[p],hook)
-    return (result.replace('\n','\r\n') if b'\r\n' in b else result).encode()
-
+HOOKS=list(BASELINES)
 def check_http(wanted):
     base='https://portal.hambelelaorganic.com/'
     for path in HOOKS[:2]:
@@ -43,19 +29,39 @@ def release(ftp):
         if not before[p] or digest(before[p]) not in (h,digest(Path(p).read_bytes())):raise RuntimeError('Live baseline changed '+p)
     for p in NEW:
         if before[p] not in (None,Path(p).read_bytes()):raise RuntimeError('File exists '+p)
-    wanted={p:Path(p).read_bytes() for p in HOOKS[2:5]}
-    wanted[HOOKS[5]]=overlay(HOOKS[5],before[HOOKS[5]])
-    wanted.update({p:Path(p).read_bytes() for p in HOOKS[:2]})
-    wanted[HOOKS[6]]=overlay(HOOKS[6],before[HOOKS[6]])
+    wanted={p:Path(p).read_bytes() for p in NEW+list(reversed(HOOKS))}
     for p,b in wanted.items():
         if p.endswith('.php'):
             result=subprocess.run(['php','-l'],input=b,capture_output=True)
             if result.returncode:raise RuntimeError('PHP lint failed '+p)
     print('Verified all production baselines and syntax',flush=True)
-    deliver=runpy.run_path('scripts/hr-invite.py')['deliver']
-    if before!=wanted:raise RuntimeError('HR version mismatch')
-    deliver(ftp,'verify')
-    print('Verified live invitation readback')
+    with zipfile.ZipFile('hr-notice-backup.zip','w',zipfile.ZIP_DEFLATED) as z:
+        for p in HOOKS:z.writestr(p,before[p])
+        z.writestr('new-files.txt','\n'.join(NEW))
+    touched=[]
+    try:
+        for path,new in wanted.items():
+            if before[path]==new:continue
+            touched.append(path)
+            replace(ftp,path,before[path],new)
+            if read(ftp,path)!=new:raise RuntimeError('Readback failed '+path)
+            print('Verified',path,digest(new),flush=True)
+        check_http(wanted)
+    except Exception:
+        failed=[]
+        for path in reversed(touched):
+            try:
+                current=read(ftp,path)
+                if current==before[path]:continue
+                if current!=wanted[path]:raise RuntimeError('Concurrent edit')
+                replace(ftp,path,current,before[path])
+                if read(ftp,path)!=before[path]:raise RuntimeError('Restore failed')
+            except Exception: failed.append(path)
+        if failed:raise RuntimeError('Rollback needs review: '+', '.join(failed))
+        print('Restored prior files')
+        raise
+    print('Verified timed quiz upgrade',flush=True)
+    runpy.run_path('scripts/hr-invite.py')['deliver'](ftp,'verify')
 
 if __name__=='__main__':
     host=os.environ['FTP_SERVER']
