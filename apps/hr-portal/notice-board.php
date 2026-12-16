@@ -25,8 +25,11 @@ try {
             $request=json_decode(file_get_contents('php://input'),true,16);
             if (!is_array($request)) throw new InvalidArgumentException('Invalid notice request.');
             $service->change($request);
+            if (($request['action']??'')==='opened') {
+                echo json_encode(['ok'=>true]);exit;
+            }
         } elseif ($_SERVER['REQUEST_METHOD']==='GET') {
-            if ($admin) $service->initialize();
+            if ($admin && !isset($_GET['progress'])) $service->initialize();
         } else {
             http_response_code(405);exit;
         }

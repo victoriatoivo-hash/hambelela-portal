@@ -13,8 +13,53 @@ trait HrTimedQuiz
         return (new DateTimeImmutable('@'.intdiv($ms,1000)))->setTimezone(new DateTimeZone('Africa/Windhoek'))->format('Y-m-d H:i:s');
     }
 
+    public static function installQuizActivity(PDO $db): void
+    {
+        $db->exec("CREATE TABLE IF NOT EXISTS hr_board_quiz_activity (
+            notice_id INT UNSIGNED NOT NULL, employee_id INT UNSIGNED NOT NULL,
+            reminder_at DATETIME NULL, shown_at DATETIME NULL, opened_at DATETIME NULL,
+            reserved_until DATETIME NULL, reservation CHAR(64) NULL,
+            PRIMARY KEY (notice_id,employee_id),
+            FOREIGN KEY (notice_id,employee_id) REFERENCES hr_board_recipients(notice_id,employee_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
+
+    // An invitation, its visible pop-up, opening in HR and starting are separate events.
+    private function quizActivity(array $in): void
+    {
+        $id=self::number($in['id']??null,1,PHP_INT_MAX);
+        $recipient=[$id,$this->employee];
+        $row=$this->query("SELECT n.content,n.publish_at,r.completed_at,r.attempts FROM hr_board_notices n
+            JOIN hr_board_recipients r ON r.notice_id=n.id WHERE n.id=? AND r.employee_id=? AND
+            n.kind='Quiz' AND n.withdrawn_at IS NULL FOR UPDATE",$recipient)->fetch(PDO::FETCH_ASSOC);
+        $now=self::now();
+        if (!$row || $row['publish_at']>$now || $row['completed_at'] || $row['attempts']!=='[]' ||
+            empty(json_decode($row['content'],true)['seconds'])) throw new DomainException('No pending quiz invitation.');
+        $this->query("INSERT INTO hr_board_quiz_activity(notice_id,employee_id) VALUES(?,?)
+            ON DUPLICATE KEY UPDATE notice_id=notice_id",$recipient);
+        if ($in['action']==='opened') {
+            $this->query("UPDATE hr_board_quiz_activity SET opened_at=COALESCE(opened_at,?)
+                WHERE notice_id=? AND employee_id=?",array_merge([$now],$recipient));
+            return;
+        }
+        $reservation=$in['reservation']??'';
+        if (!is_string($reservation)||!preg_match('/^[a-f0-9]{32}$/D',$reservation)) throw new DomainException('Invalid reservation.');
+        $digest=hash('sha256',$reservation);
+        if ($in['action']==='reservePopup') {
+            $stmt=$this->query("UPDATE hr_board_quiz_activity SET reservation=?,reserved_until=DATE_ADD(?,INTERVAL 15 SECOND)
+                WHERE notice_id=? AND employee_id=? AND (reserved_until IS NULL OR reserved_until<=?)
+                AND (shown_at IS NULL OR shown_at<reminder_at) AND (opened_at IS NULL OR opened_at<reminder_at)",
+                [$digest,$now,$id,$this->employee,$now]);
+        } else {
+            $stmt=$this->query("UPDATE hr_board_quiz_activity SET shown_at=?,reserved_until=NULL,reservation=NULL
+                WHERE notice_id=? AND employee_id=? AND reservation=?",[$now,$id,$this->employee,$digest]);
+        }
+        if (!$stmt->rowCount()) throw new DomainException('This invitation is no longer waiting.');
+    }
+
     private function initializeQuizzes(): void
     {
+        self::installQuizActivity($this->db);
         $this->db->exec("CREATE TABLE IF NOT EXISTS hr_board_quiz_drafts (
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, title VARCHAR(160) NOT NULL UNIQUE,
             payload MEDIUMTEXT NOT NULL, revision INT UNSIGNED NOT NULL, updated_at DATETIME NOT NULL

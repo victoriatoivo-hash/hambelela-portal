@@ -187,6 +187,7 @@ final class HrNoticeBoard
             if ($this->admin && $action==='create') $this->create($in,$now);
             elseif ($this->admin && $action==='reveal') $this->revealQuiz($in);
             elseif ($this->admin && in_array($action,['draft','release_draft'],true)) $this->editDraft($in,$now);
+            elseif (!$this->admin && in_array($action,['opened','reservePopup','shownPopup'],true)) $this->quizActivity($in);
             elseif (!$this->admin && in_array($action,['start','answer','finish','reflect'],true)) $this->timedChange($in);
             elseif (!$this->admin && $action==='respond') $this->respond($in,$now);
             elseif ($this->admin && in_array($action,['withdraw','publish'],true)) {
@@ -222,8 +223,10 @@ final class HrNoticeBoard
             if ($popup) {$where.=' AND n.publish_at<=? AND (r.completed_at IS NULL OR r.completed_at>?)';$args[]=$now;$args[]=$now;}
         }
         $rows=$this->query("SELECT n.id,n.kind,n.title,n.message,n.audience,n.content,n.publish_at,n.due_at,
+            a.opened_at,a.reminder_at,a.shown_at,a.reserved_until,
             r.employee_id,r.completed_at,r.attempts,CONCAT(e.first_name,' ',e.last_name) AS name
             FROM hr_board_notices n JOIN hr_board_recipients r ON n.id=r.notice_id
+            LEFT JOIN hr_board_quiz_activity a ON a.notice_id=r.notice_id AND a.employee_id=r.employee_id
             LEFT JOIN employees e ON e.id=r.employee_id WHERE $where
             ORDER BY n.publish_at DESC,n.id DESC,e.first_name,r.employee_id",$args);
         $items=[];
@@ -234,8 +237,21 @@ final class HrNoticeBoard
                 $items[$id]=['id'=>$id,'title'=>$row['title'],'kind'=>$row['kind'],'release'=>$row['publish_at'],'scheduled'=>$scheduled];
                 if (!$this->admin && $scheduled) continue;
                 $items[$id]+=['body'=>$row['message'],'due'=>$row['due_at']];
-                if ($popup) continue;
                 $content=json_decode($row['content'],true,512,JSON_THROW_ON_ERROR);
+                if ($popup) {
+                    if (!empty($content['seconds'])) {
+                        // Never interrupt a running attempt, including an auto-submit scheduled for later.
+                        $last=max($row['opened_at']??'', $row['shown_at']??'');
+                        if ($row['attempts']!=='[]' || $row['completed_at'] || $row['reserved_until']>$now ||
+                            ($last!=='' && $last>=($row['reminder_at']??''))) {
+                            unset($items[$id]);
+                        } else {
+                            $items[$id]['timedInvite']=true;
+                            $items[$id]['reminder']=$row['reminder_at'];
+                        }
+                    }
+                    continue;
+                }
                 if (!$this->admin && !empty($content['seconds'])) {
                     $items[$id]+=['seconds'=>$content['seconds'],'limit'=>$content['limit'],'count'=>count($content['questions'])];
                 } else {
@@ -248,6 +264,9 @@ final class HrNoticeBoard
             if ($popup) continue;
             $response=!empty($content['seconds'])?$this->timedResponse($row,$content,$nowMs):
                 ['done'=>$row['completed_at'],'tries'=>json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR)];
+            if ($this->admin && !empty($content['seconds'])) {
+                $response+=['openedAt'=>$row['opened_at'],'shownAt'=>$row['shown_at'],'reminderAt'=>$row['reminder_at']];
+            }
             if ($this->admin) $items[$id]['people'][]=['employeeId'=>(int)$row['employee_id'],'name'=>$row['name']?:'Former employee']+$response;
             else $items[$id]+=$response;
         }

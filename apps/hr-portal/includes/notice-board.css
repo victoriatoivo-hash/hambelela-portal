@@ -63,3 +63,12 @@ label{display:grid;gap:6px;font-weight:650;font-size:13px}.row{display:grid;grid
 #revealForm .choice input{width:19px;height:19px;flex:none;accent-color:var(--green)}
 #revealForm .controls .btn{white-space:normal}
 .note .quizKey{margin:16px 0}
+.attendance{border:1px solid var(--line);border-radius:14px;margin-top:16px;padding:15px 16px 0;font-variant-numeric:tabular-nums}
+.attendance .mini{margin:4px 0 12px}
+.attendanceRow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;border-top:1px solid var(--line);padding:12px 0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.attendanceRow>div+div{text-align:right}
+.attendanceRow strong,.attendanceRow small{display:block}
+.attendance small{font-size:12px;color:var(--muted);line-height:1.55}
+.attendanceRow strong{color:var(--green);font-size:15px}
+.attendanceRow [data-deadline]{color:#995017}
+@media(max-width:480px){.attendance{padding:12px 10px 0}.attendanceRow{gap:8px}.attendanceRow .badge{font-size:11px;padding:4px 7px}.attendanceRow small{font-size:11px}}

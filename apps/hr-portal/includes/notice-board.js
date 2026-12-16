@@ -9,7 +9,7 @@ if(!host || host.shadowRoot)return
 if(popup)document.body.append(host)
 // Isolate the HR typography and controls from both application shells.
 const root=host.attachShadow({mode:'open'})
-root.innerHTML=`<link rel="stylesheet" href="${new URL('notice-board.css',script.src).href}?v=results1">
+root.innerHTML=`<link rel="stylesheet" href="${new URL('notice-board.css',script.src).href}?v=activity1">
 <svg style="position:absolute;width:0;height:0" aria-hidden="true"><symbol id="iMegaphone" viewBox="0 0 24 24"><path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14"/><path d="M8 6v8"/></symbol><symbol id="iX" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="iPlus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol><symbol id="iUsers" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol><symbol id="iChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="iEye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="iClipboardCheck" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></symbol><symbol id="iListChecks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol><symbol id="iMessageSquare" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol><symbol id="iLockKeyhole" viewBox="0 0 24 24"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></symbol><symbol id="iChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="iChevronLeft" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol><symbol id="iArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol><symbol id="iCheck" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="iClock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol><symbol id="iCalendarClock" viewBox="0 0 24 24"><path d="M16 2v3"/><path d="M17 15.5v1.7l1 .625"/><path d="M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935"/><path d="M3 9h9.873"/><path d="M8 2v3"/><circle cx="17" cy="17" r="5"/></symbol></svg><div id="boardContent"></div><dialog id="layer" aria-labelledby="dialogTitle"><div id="panel" class="panel"></div></dialog>
 <template id="art">
 <svg viewBox="0 0 184 100" class="leaves" aria-hidden="true">
@@ -34,6 +34,112 @@ function result(n,r=n){
  if(n.kind==='Choice')return n.options[attempt.picks[0]]
  return n.kind==='Task'?'Completed':'Acknowledged'
 }
+// The HR board shows authoritative attempt times. Never run a countdown from page load.
+const activityTime=ms=>new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Windhoek',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(ms)
+const eventTime=stamp=>stamp.slice(11,19)
+function activity(n){
+ const completed=n.people.filter(r=>r.done).length
+ const active=n.people.filter(r=>r.running).length
+ return `<section class="attendance" aria-label="Quiz activity"><div class="between"><b>Quiz activity</b><small data-sync>Live · CAT</small></div>
+ <p class="mini">${completed} of ${n.people.length} completed · ${active} in progress</p>
+ ${n.people.map(r=>{
+  const run=r.running||latest(r),started=run?.startedMs
+  const events=[]
+  if(r.shownAt)events.push('Pop-up shown '+eventTime(r.shownAt))
+  if(r.openedAt)events.push('Opened '+eventTime(r.openedAt))
+  if(started)events.push('Started '+activityTime(started))
+  if(run?.submittedMs)events.push((run.auto?'Time expired ':'Submitted ')+activityTime(run.submittedMs))
+  if(!events.length&&!n.scheduled)events.push(r.reminderAt?'Reminder queued · No open recorded':'No open recorded')
+  const label=n.scheduled?'Scheduled':r.running?'In progress':r.done?'Completed':started?'Retry available':r.openedAt?'Opened':r.shownAt?'Pop-up shown':'Not started'
+  const detail=r.running?`<strong data-deadline="${r.running.deadlineMs}"></strong>`:
+   run?`<strong>${run.right}/${n.questions.length}</strong><small>${elapsed(run.elapsedMs)} elapsed</small>`:''
+  return `<div class="attendanceRow"><div><b>${safe(r.name)}</b><small>${events.join(' · ')}</small></div>
+   <div><span class="${r.done?'badge':'muted'}">${label}</span>${detail}</div></div>`
+ }).join('')}</section>`
+}
+function updateTimers(){
+ if(!admin)return
+ root.querySelectorAll('[data-deadline]').forEach(el=>{
+  const left=Math.max(0,Math.ceil((Number(el.dataset.deadline)-Date.now()-clockOffset)/1000))
+  el.textContent=left?duration(left)+' left':'Checking result…'
+ })
+}
+let reporting=false
+async function liveProgress(){
+ if(!admin||mode||busy||reporting||document.hidden||!data.some(n=>n.seconds&&!n.scheduled&&!n.standings.complete))return
+ reporting=true
+ const previous=data
+ try{
+  const response=await fetch(url('notice-board.php?api=1&progress=1'),{credentials:'same-origin',cache:'no-store',redirect:'error'})
+  const next=await response.json()
+  if(!response.ok||!next.admin||!Array.isArray(next.items))throw new Error()
+  if(mode||busy||previous!==data)return
+  clockOffset=next.nowMs-Date.now()
+  if(JSON.stringify(next.items)!==JSON.stringify(data)){
+   const expanded=Array.from(root.querySelectorAll('article[data-notice] details[open]'),el=>[el.closest('article').dataset.notice,Array.from(el.closest('article').querySelectorAll('details')).indexOf(el)])
+   data=next.items
+   drafts=next.drafts;staff=next.staff;token=next.token
+   render()
+   for(const [id,i] of expanded){
+    const el=root.querySelectorAll(`article[data-notice="${id}"] details`)[i]
+    if(el)el.open=true
+   }
+  }
+  root.querySelectorAll('[data-sync]').forEach(el=>el.textContent='Updated '+activityTime(next.nowMs)+' CAT')
+ }catch{
+  root.querySelectorAll('[data-sync]').forEach(el=>el.textContent='Offline · Retrying')
+ }finally{reporting=false}
+}
+async function recordActivity(action,id,reservation){
+ try{
+  const response=await fetch(url(popup?'portal-login.php?hr_board=peek':'notice-board.php?api=1'),{
+   method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',keepalive:true,
+   headers:{'Content-Type':'application/json','X-HR-Notice-Token':token},body:JSON.stringify({action,id,reservation})
+  })
+  return response.ok&&(await response.json()).ok===true
+ }catch{return false}
+}
+function recordOpen(n){
+ const begin=$('#begin')
+ const visible=()=>{
+  if(begin!==$('#begin')||!$('#layer').open)return
+  if(document.hidden){document.addEventListener('visibilitychange',visible,{once:true});return}
+  void recordActivity('opened',n.id)
+ }
+ visible()
+}
+const seen=new Set()
+const noticeKey=n=>['hr-notice',script.dataset.session,n.id,n.release,n.reminder||''].join(':')
+function wasShown(n){
+ const key=noticeKey(n)
+ try{if(sessionStorage.getItem(key))return true}catch{}
+ return seen.has(key)
+}
+function markShown(n){
+ const key=noticeKey(n);seen.add(key)
+ try{sessionStorage.setItem(key,'1')}catch{}
+}
+function popupBlocked(){
+ return document.hidden||mode||Array.from(document.querySelectorAll('dialog[open], [aria-modal=true]:not([hidden])')).some(el=>el.getClientRects().length)
+}
+let checkingPopup=false
+async function checkPopup(){
+ if(checkingPopup||busy||popupBlocked())return
+ checkingPopup=true
+ try{
+  if(!await request()||popupBlocked())return
+  const pending=data.filter(n=>!wasShown(n))
+  if(!pending.length)return
+  const quiz=pending.find(n=>n.timedInvite)
+  let reservation
+  if(quiz){
+   reservation=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
+   if(!await recordActivity('reservePopup',quiz.id,reservation)||popupBlocked())return
+  }
+  list=quiz?[quiz]:pending;position=0;mode='employee';display()
+  if(quiz)void recordActivity('shownPopup',quiz.id,reservation)
+ }finally{checkingPopup=false}
+}
 function groupsForMe(){
  return [data.filter(n=>!future(n)&&!n.done),data.filter(future).reverse(),
   data.filter(n=>n.done).sort((a,b)=>b.done.localeCompare(a.done))]
@@ -42,6 +148,7 @@ function render(){
  if(popup)return
  $('#boardContent').innerHTML=admin?board():`<div class="employee"><section class="card">${noticePanel(groupsForMe())}</section>
  <p class="mini" style="margin-top:12px">Times shown in Windhoek time (CAT).</p></div>`
+ updateTimers()
  flash=''
 }
 function openPanel(content){
@@ -185,10 +292,10 @@ function board(){
  <p class="muted intro">Schedule announcements, tasks and quizzes in Windhoek time (CAT).</p>
  <div class="stack">${flash?`<div role="status" class="toast">${flash}</div>`:''}${draftCards()}${data.map((n,i)=>{
  const count=n.people.filter(r=>r.done).length
- return `<article class="card"><div class="between">${badge(n)} <small>${future(n)?'Upcoming · ':''}${when(n.release)} CAT</small></div>
+ return `<article class="card" data-notice="${n.id}"><div class="between">${badge(n)} <small>${future(n)?'Upcoming · ':''}${when(n.release)} CAT</small></div>
  <h2>${safe(n.title)}</h2><div class="meta"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iUsers"/></svg> ${safe(n.audience)} · ${n.people.length} assigned${n.due?' · Due '+due(n):''}</div>
- <p class="copy">${safe(n.body)}</p>${n.seconds?contest(n):n.kind==='Quiz'?answerKey(n):publicResult(n.quizResult)}<details><summary><span class="progress"><span style="width:${count/n.people.length*100}%"></span></span>${count} of ${n.people.length} ${n.kind==='Task'?'completed':n.kind==='Announcement'?'acknowledged':'responded'} <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iChevronDown"/></svg></summary>
- ${n.people.map(r=>`<div class="person between"><b>${safe(r.name)}</b><span class="${r.done?'badge':'muted'}">${future(n)?'Scheduled':safe(result(n,r))} ${latest(r)?' · '+when(latest(r).at):''}</span></div>`).join('')}</details>
+ <p class="copy">${safe(n.body)}</p>${n.seconds?contest(n):n.kind==='Quiz'?answerKey(n):publicResult(n.quizResult)}${n.seconds?activity(n):`<details><summary><span class="progress"><span style="width:${count/n.people.length*100}%"></span></span>${count} of ${n.people.length} ${n.kind==='Task'?'completed':n.kind==='Announcement'?'acknowledged':'responded'} <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iChevronDown"/></svg></summary>
+ ${n.people.map(r=>`<div class="person between"><b>${safe(r.name)}</b><span class="${r.done?'badge':'muted'}">${future(n)?'Scheduled':safe(result(n,r))} ${latest(r)?' · '+when(latest(r).at):''}</span></div>`).join('')}</details>`}
  <div class="between" style="margin-top:14px"><button data-do="preview" data-id="${i}" class="textlink"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iEye"/></svg> Preview notice</button><button class="textlink" data-do="withdraw" data-id="${i}">Withdraw</button></div>
  ${future(n)?`<button class="btn" data-do="publish" data-id="${i}">Publish now</button>`:''}</article>`
  }).join('')||(drafts.length?'':'<div class="card">No active notices. Select New notice to create one.</div>')}</div></section>`
@@ -259,6 +366,7 @@ function quizDisplay(n){
   <p class="mini">The timer keeps running if you leave. Saved answers submit automatically when time runs out. Blank answers earn no points.</p>`}
   </div><div class="controls"><button class="btn" data-do="close">${n.done?'Close':'Later'}</button>
   ${n.done?'':'<button class="btn primary" id="begin">Start Quiz</button>'}</div>`)
+ if(!n.done&&!version)recordOpen(n)
  if(!n.done)$('#begin').onclick=async()=>{
   if(busy)return
   $('#begin').disabled=true
@@ -343,7 +451,7 @@ function display(){
  const n=list[position],preview=mode==='preview',done=!preview&&n.done&&when(n.done)
  if(n.seconds&&!preview&&mode!=='employee'){quizDisplay(n);return}
  const tools=list.length>1?`<div class="pager"><button type="button" aria-label="Previous notice" data-do="prev"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iChevronLeft"/></svg></button>${position+1} of ${list.length}<button type="button" aria-label="Next notice" data-do="next"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iChevronRight"/></svg></button></div>`:''
- const controls=mode==='employee'?'<button type="button" data-do="later" class="btn">Remind me later</button><button type="button" class="btn primary" data-do="openhr">Open in HR <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iArrowRight"/></svg></button>':preview?'<button type="button" data-do="close" class="btn">Back to HR</button>':done?'<button type="button" data-do="close" class="btn">Close</button>':`<button type="button" data-do="later" class="btn">Later</button><button class="btn primary" data-do="done"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iCheck"/></svg> ${{Choice:'Send response',Quiz:'Submit quiz',Announcement:'Acknowledge',Task:'Mark as done'}[n.kind]}</button>`
+ const controls=mode==='employee'?'<button type="button" data-do="later" class="btn">${n.timedInvite?"Later":"Remind me later"}</button><button type="button" class="btn primary" data-do="openhr">Open in HR <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iArrowRight"/></svg></button>':preview?'<button type="button" data-do="close" class="btn">Back to HR</button>':done?'<button type="button" data-do="close" class="btn">Close</button>':`<button type="button" data-do="later" class="btn">Later</button><button class="btn primary" data-do="done"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iCheck"/></svg> ${{Choice:'Send response',Quiz:'Submit quiz',Announcement:'Acknowledge',Task:'Mark as done'}[n.kind]}</button>`
  let details=''
  if(done)details=`<div class="answer"><b>${n.kind==='Choice'?'You selected · ':''}${safe(result(n))}</b><p>${done}</p></div>`
  if(n.quizResult)details+=publicResult(n.quizResult,true)
@@ -357,6 +465,7 @@ function display(){
  }
  openPanel(`<form id="response"><div class="note"><div class="between">${badge(n)}${tools}</div><h2>${safe(n.title)}</h2><div class="meta"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iClock3"/></svg> ${when(n.release)} · Human Resources</div><p class="copy">${safe(n.body)}</p>${n.due&&!done?`<div class="deadline"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iCalendarClock"/></svg><div><small>Due by</small>${due(n)}</div></div>`:''}${details}</div><div class="controls">${controls}</div></form>`)
 
+ if(popup)list.forEach(markShown)
  $('#response').onsubmit=async e=>{
   e.preventDefault()
   if(popup||preview||done||future(n)||busy)return
@@ -529,23 +638,19 @@ root.addEventListener('click',async e=>{
 $('#layer').addEventListener('cancel',e=>{e.preventDefault();if(!busy)closePanel()})
 
 async function start(){
- const key='hr-notice:'+script.dataset.session
  if(popup){
-  try{if(sessionStorage.getItem(key))return}catch{}
- }
- if(!await request())return
- if(popup){
-  if(!data.length)return
-  // Let existing required prompts finish before the HR dialog takes focus.
-  const offer=()=>{
-   if(document.hidden||document.querySelector('dialog[open], [aria-modal=true]:not([hidden])')?.getClientRects().length){
-    setTimeout(offer,1500);return
-   }
-   list=data;mode='employee';display()
-   try{sessionStorage.setItem(key,'1')}catch{}
-  }
-  offer()
+  document.addEventListener('visibilitychange',checkPopup)
+  window.addEventListener('focus',checkPopup)
+  window.addEventListener('pageshow',e=>{if(e.persisted)void checkPopup()})
+  setInterval(checkPopup,20000)
+  await checkPopup()
  }else{
+  if(!await request())return
+  if(admin){
+   setInterval(updateTimers,500)
+   setInterval(liveProgress,5000)
+   document.addEventListener('visibilitychange',liveProgress)
+  }
   render()
   const selected=Number(new URL(location.href).searchParams.get('notice'))
   if(admin){

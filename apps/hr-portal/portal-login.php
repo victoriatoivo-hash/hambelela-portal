@@ -131,12 +131,31 @@ try {
             http_response_code(403);
             exit;
         }
+        $key = 'hr_popup_token_'.$portalUserId.'_'.$account['id'];
+        if (empty($_SESSION[$key])) $_SESSION[$key] = bin2hex(random_bytes(32));
+        $token = $_SESSION[$key];
         session_write_close();
         require_once __DIR__.'/includes/notice-board.php';
         $noticeBoard = new HrNoticeBoard($hrDb, [
             'id' => (int)$account['id'], 'role' => 'employee', 'emp_id' => (int)$account['employee_id']
         ]);
-        echo json_encode($noticeBoard->view(true), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            $input = json_decode(file_get_contents('php://input'),true,6);
+            if (!hash_equals($token,$_SERVER['HTTP_X_HR_NOTICE_TOKEN']??'') || !is_array($input)
+                || !in_array($input['action']??'', ['reservePopup','shownPopup'], true)) {
+                http_response_code(403);exit;
+            }
+            try {
+                $noticeBoard->change($input);
+                echo json_encode(['ok'=>true]);
+            } catch (DomainException | InvalidArgumentException $e) {
+                http_response_code(409);
+                echo json_encode(['ok'=>false]);
+            }
+            exit;
+        }
+        if ($_SERVER['REQUEST_METHOD'] !== 'GET') { http_response_code(405);exit; }
+        echo json_encode($noticeBoard->view(true)+['token'=>$token], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
     }
     // End HR notice peek.
