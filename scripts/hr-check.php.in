@@ -1,0 +1,123 @@
+<?php
+declare(strict_types=1);
+// Fixed HR eligibility check. No request input chooses a person or a query.
+ini_set('display_errors','0');
+header('Cache-Control: no-store');
+header('Content-Type: application/json');
+if ($_SERVER['REQUEST_METHOD']!=='POST' || !is_string($_POST['proof']??null) ||
+    time()>filemtime(__FILE__)+150 || !hash_equals('__PROOF__',hash('sha256',$_POST['proof']))) {
+    http_response_code(403);exit;
+}
+function hr_bridge_config_defines(string $path): array
+{
+    if (!is_file($path) || !is_readable($path)) {
+        return [];
+    }
+
+    $source = file_get_contents($path);
+    if ($source === false) {
+        return [];
+    }
+
+    $values = [];
+    if (preg_match_all("/define\\(\\s*['\"]([A-Z_]+)['\"]\\s*,\\s*(['\"])(.*?)\\2\\s*\\)/", $source, $matches, PREG_SET_ORDER)) {
+        foreach ($matches as $match) {
+            $values[$match[1]] = stripcslashes($match[3]);
+        }
+    }
+
+    return $values;
+}
+
+
+try {
+    require __DIR__.'/config.php';
+    require_once __DIR__.'/shared/database.php';
+        $local = isset($localSecrets) && is_array($localSecrets) ? $localSecrets : [];
+    $liveConfigPath = trim((string) (getenv('HAMBELELA_HR_LIVE_CONFIG') ?: ($local['hr_live_config_path'] ?? '')));
+    if ($liveConfigPath === '') {
+        $liveConfigPath = dirname(BASE_PATH) . '/hr.hambelelaorganic.com/config.php';
+    }
+    $live = hr_bridge_config_defines($liveConfigPath);
+
+    $hrHost = trim((string) (getenv('HAMBELELA_HR_DB_HOST') ?: ($local['hr_db_host'] ?? ($live['DB_HOST'] ?? 'localhost'))));
+    $hrName = trim((string) (getenv('HAMBELELA_HR_DB_NAME') ?: ($local['hr_db_name'] ?? ($live['DB_NAME'] ?? ''))));
+    $hrUser = trim((string) (getenv('HAMBELELA_HR_DB_USER') ?: ($local['hr_db_user'] ?? ($live['DB_USER'] ?? ''))));
+    $hrPass = (string) (getenv('HAMBELELA_HR_DB_PASS') ?: ($local['hr_db_pass'] ?? ($live['DB_PASS'] ?? '')));
+
+    if ($hrName === '' || $hrUser === '') {
+        throw new RuntimeException('The HR Portal connection is not configured. Please contact an administrator.');
+    }
+
+    $hrDb = new PDO(
+        'mysql:host=' . $hrHost . ';dbname=' . $hrName . ';charset=utf8mb4',
+        $hrUser,
+        $hrPass,
+        [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]
+    );
+
+
+    $portal=db();
+    $get=static function(PDO $database,string $sql,array $params=[]): array {
+        $q=$database->prepare($sql);
+        $q->execute($params);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    };
+    $target='a2f257bd34b48cf32c56e82fb753acd316a097ffdaff7bd4956e4e82fa7ceffc';
+    $match=static function($name) use($target) {
+        foreach(preg_split('/[^a-z]+/',strtolower($name)) as $word)
+            if (hash('sha256',$word)===$target) return true;
+        return false;
+    };
+    $accounts=$get($portal,"SELECT e.id,e.full_name,e.status,d.active AS assigned FROM ops_employees e
+        JOIN ops_roles r ON r.id=e.role_id LEFT JOIN delivery_driver_profiles d ON d.employee_id=e.id
+        WHERE r.role_key='delivery_driver'");
+    $matches=array_values(array_filter($accounts,static fn($a)=>$match($a['full_name'])));
+    $profiles=$get($hrDb,"SELECT id,CONCAT(first_name,' ',last_name) AS name,status,job_title FROM employees");
+    $people=array_values(array_filter($profiles,static fn($a)=>$match($a['name'])));
+    $report=['driverMatches'=>count($matches),'hrMatches'=>count($people)];
+    if(count($matches)===1){
+        $person=$matches[0];
+        $links=$get($portal,"SELECT active,hr_employee_id FROM employee_user_links WHERE portal_user_id=?",[$person['id']]);
+        $report+=['portal'=>$person['status'],'assigned'=>(bool)$person['assigned'],'links'=>count($links),'linked'=>!empty($links[0]['active'])];
+        if ($links && !$people) $people=array_values(array_filter($profiles,static fn($e)=>$e['id']==$links[0]['hr_employee_id']));
+    }
+    if(count($people)===1){
+        $e=$people[0];
+        $users=$get($hrDb,"SELECT role,active FROM users WHERE employee_id=?",[$e['id']]);
+        $others=$get($portal,"SELECT portal_user_id FROM employee_user_links WHERE hr_employee_id=? AND active=1",[$e['id']]);
+        $report+=['hr'=>$e['status'],'driverTitle'=>stripos((string)$e['job_title'],'driver')!==false,'users'=>count($users),
+           'userActive'=>!empty($users[0]['active']),'employee'=>($users[0]['role']??'')==='employee',
+           'otherLinks'=>count($others),'sameLink'=>isset($links[0])&&$links[0]['hr_employee_id']==$e['id']];
+        if(isset($person)){
+            $report['sameName']=strcasecmp(trim($person['full_name']),trim($e['name']))===0;
+            if (is_file(__DIR__.'/shared/hr-access.php')) {
+                require_once __DIR__.'/shared/hr-access.php';
+                $result=hr_access_health($portal,$hrDb,(int)$person['id'],(int)$e['id']);
+                $report['health']=$result['state'];
+                if ($result['state']==='conflict')$report['cause']=substr($result['detail'],0,70);
+            }
+        }
+    }
+    if(!openssl_public_encrypt(json_encode($report),$sealed,'-----BEGIN PUBLIC KEY-----
+MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAyPMRq+IjVMOSiCmqCRll
+IfGoe4cB740OftLKfHGXrIQnzkcGrOcEw0ogIC5kFkMeiqmu6l6eU97FAaUA7o8R
+a1gDkLercDRW8lPg4jcVBaU+RQTPFpxxqUlgfUY751bs70CCMg/UwInDfDtFtFEd
+ckguXiKLndXpHFM1ikfE9a9lMGceZqPkQv3lkiYq9cvTfMzkL1NULNHp42Og3pV3
+Ccp8x1bCeIccT7aQUefEwH6Gf6IHCJi7WybypmFdg+yad+DDa8eqEAgwsGCTLRln
+HP+0kg3exD1UIyg1ZwKwCeh5Vn/v7Mm+sXWb7WOwAd4JKdzR27lZzhAwr4gdTgXf
+kjAMO2Uo+s8rWC2rhmAreNInWlcayUY3nVRrut0lHTwO6hraFMWamb5Y5myzozWD
+SfYIJtx1F7/3VKv7fiI/I1/Zb2YxulRGA94jpuf72JKGI+EiFgK5x24+brbOm9t5
+9N0LBDcC2h9v2uWAXjieLFCimZmaEZ7Fx9E23dH4aZIIU1kOviG1hD9RHVJNSNUK
+TprsQSpMCsHzYC5FqaiqST/JFImZOWJHbP44rBriNG2PwZzCzJzdIbOr+cdcqduf
+7cAWjVS0NWdFQsrXs1//EmMOa7LO0f1pe5ZXduwnQjpRlE6UmiOX0uKIWlYgw77q
+L3wkFtxI5Mevxk1vC1hrBo8CAwEAAQ==
+-----END PUBLIC KEY-----',OPENSSL_PKCS1_OAEP_PADDING))throw new RuntimeException('seal');
+    echo json_encode(['result'=>'verified','delivery'=>base64_encode($sealed)]);
+} catch(Throwable $e) {
+    echo json_encode(['result'=>'failed','line'=>$e->getLine()]);
+}
