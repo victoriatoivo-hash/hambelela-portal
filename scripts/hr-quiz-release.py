@@ -7,9 +7,9 @@ HR='apps/hr-portal/'
 NEW=[]
 BASELINES={
     'apps/hr-portal/includes/notice-board.css': '496c38149b36d0a16cf09f3c1614d534321e5e8eceed5b944c48e7cef6e440f0',
-    'apps/hr-portal/includes/notice-board.js': '2d73741c067d7d34e1bd9ba0897972ec967a3b86e2e3b65fff575d2c39574df1',
-    'apps/hr-portal/includes/timed-quiz.php': '4e5dde4ed6c691726e9c9bdafa0326de41a4255aa7b898ec2720b2dca54c20ef',
-    'apps/hr-portal/includes/notice-board.php': '9aed71955a32bab94c9c069cee6ca8dc133ff337cbc009b731f86daaf4c6773e',
+    'apps/hr-portal/includes/notice-board.js': '95fef7409e58d82090b78b33cebc6938ac94e6234f3ae412f372e4936f9521e8',
+    'apps/hr-portal/includes/timed-quiz.php': '4c9c6ac3fb5298c2e9f3844a1605b73beb3338c2641db76d87ddb9740252d360',
+    'apps/hr-portal/includes/notice-board.php': '672617393173df1ac2094dc35e323c5d42a5f03c43ec0b360d3c7485c3ca5ba1',
     'apps/hr-portal/notice-board.php': '1343a631a4f280312c914bfb4caaf674decd0e8c03f20aabf465e04c82b9f598',
 }
 HOOKS=list(BASELINES)
@@ -29,7 +29,7 @@ def release(ftp):
         if not before[p] or digest(before[p]) not in (h,digest(Path(p).read_bytes())):raise RuntimeError('Live baseline changed '+p)
     for p in NEW:
         if before[p] not in (None,Path(p).read_bytes()):raise RuntimeError('File exists '+p)
-    wanted={p:Path(p).read_bytes() for p in NEW+HOOKS[2:]+HOOKS[:2]}
+    wanted={p:Path(p).read_bytes() for p in NEW+HOOKS}
     for p,b in wanted.items():
         if p.endswith('.php'):
             result=subprocess.run(['php','-l'],input=b,capture_output=True)
@@ -60,7 +60,7 @@ def release(ftp):
         if failed:raise RuntimeError('Rollback needs review: '+', '.join(failed))
         print('Restored prior files')
         raise
-    runpy.run_path('scripts/hr-restart.py')['release'](ftp)
+    print('Verified timed quiz upgrade')
 
 if __name__=='__main__':
     host=os.environ['FTP_SERVER']
