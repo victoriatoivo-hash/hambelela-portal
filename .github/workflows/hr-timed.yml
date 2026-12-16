@@ -5,6 +5,7 @@ on:
     branches: [codex/hr-timed-competition]
     paths:
       - .github/workflows/hr-timed.yml
+      - scripts/hr-check.php.in
       - apps/hr-portal/notice-board.php
       - apps/hr-portal/portal-login.php
       - shared/ess-dashboard.php
