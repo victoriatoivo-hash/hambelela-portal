@@ -183,3 +183,21 @@ deniedBoard(fn()=>$a->change(['action'=>'opened']+$request));
 deniedBoard(fn()=>$a->change(['action'=>'reservePopup']+$request));
 checkBoard(!$pending()&&$person()['running']['startedMs']===$start);
 echo "Verified quiz invitations, one visible pop-up, open tracking, privacy and running attempt protection.\n";
+
+// A new round starts from zero. Only HR can see the former results.
+$a->change(['action'=>'answer','id'=>$quizId,'version'=>0,'revision'=>0,'question'=>0,'choice'=>1]);
+$a->change(['action'=>'finish','id'=>$quizId,'version'=>0,'revision'=>1]);
+$admin->change(['action'=>'withdraw','id'=>$quizId]);
+$admin->change(['action'=>'create','title'=>'Another round','who'=>'employee:22','seconds'=>360]+$sample);
+$round=$admin->view()['items'][0]['id'];
+$db->prepare("UPDATE hr_board_notices SET content=JSON_SET(content,'$.previousId',CAST(? AS UNSIGNED)) WHERE id=?")
+    ->execute([$quizId,$round]);
+$report=itemFor($admin,$round);
+$invite=itemFor($a,$round);
+checkBoard($report['previousResults'][22]['right']===1 && !$report['standings']['leaders'] && !$report['standings']['complete']);
+checkBoard(!isset($invite['previousResults']) && !isset($invite['questions']) && !$invite['tries'] && !$invite['done']);
+checkBoard(!in_array($quizId,array_column($a->view()['items'],'id'),true));
+$a->change(['action'=>'start','id'=>$round,'version'=>0]);
+$running=itemFor($a,$round)['running'];
+checkBoard($running['deadlineMs']-$running['startedMs']===360000);
+echo "Verified six-minute reset, archived results, private first round and fresh standings.\n";

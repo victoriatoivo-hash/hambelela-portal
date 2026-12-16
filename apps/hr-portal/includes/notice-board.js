@@ -265,11 +265,16 @@ function reviewWinner(n){
  }
 }
 function contest(n){
+ const archived=n.previousResults?`<details><summary>Previous round · excluded from results</summary>
+ ${n.people.map(p=>{
+  const r=n.previousResults[p.employeeId]
+  return `<p class="mini">${safe(p.name)} · ${r?`${r.right}/${n.questions.length} · ${elapsed(r.elapsedMs)}`:'No attempt'}</p>`
+ }).join('')}</details>`:''
  const s=n.standings
  const label=s.exactTie?'Exact tie · HR decision required':s.complete?'Winner':'Currently leading'
  const head=s.leaders.length&&!n.announcementId?`<div class="answer"><b>${label}</b><p>${s.leaders.map(safe).join(' · ')}</p></div>`:''
  return `<div class="deadline">${n.questions.length} questions · ${duration(n.seconds)} per attempt · Highest score, then fastest time</div>
- ${head}${revealControls(n)}${n.adminNote?`<p class="mini">${safe(n.adminNote)}</p>`:''}${answerKey(n)}${n.reflections?.length?`<details><summary>Optional feedback</summary>
+ ${head}${revealControls(n)}${archived}${n.adminNote?`<p class="mini">${safe(n.adminNote)}</p>`:''}${answerKey(n)}${n.reflections?.length?`<details><summary>Optional feedback</summary>
  ${n.reflections.map((q,k)=>`<div class="answer"><b>${safe(q.title)}</b>${q.options.map((o,i)=>`<p>${safe(o)} · ${n.feedback?.[k]?.[i]||0}</p>`).join('')}</div>`).join('')}</details>`:''}`
 }
 function draftCards(){
@@ -670,10 +675,10 @@ async function start(){
   render()
   const selected=Number(new URL(location.href).searchParams.get('notice'))
   if(admin){
-   const index=data.findIndex(n=>n.id===selected)
+   const index=data.findIndex(n=>n.id===selected||n.previousId===selected)
    if(index!==-1)root.querySelectorAll('article.card')[drafts.length+index]?.scrollIntoView({block:'center'})
   }else{
-   const index=data.findIndex(n=>n.id===selected)
+   const index=data.findIndex(n=>n.id===selected||n.previousId===selected)
    if(index!==-1)read(index)
    if(selfService)watchInvitations()
   }

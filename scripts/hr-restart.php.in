@@ -1,0 +1,96 @@
+<?php
+declare(strict_types=1);
+// One fixed, time-limited HR release. No request parameters choose content or recipients.
+ini_set('display_errors','0');
+header('Cache-Control: no-store');
+header('Content-Type: application/json');
+if ($_SERVER['REQUEST_METHOD']!=='POST' || !is_string($_POST['proof']??null) ||
+    time()>filemtime(__FILE__)+150 || !hash_equals('__PROOF__',hash('sha256',$_POST['proof']))) {
+    http_response_code(403);exit;
+}
+try {
+    require __DIR__.'/apps/hr-portal/config.php';
+    $db=db();
+    $db->beginTransaction();
+    $query=static function(string $sql,array $params=[]) use ($db) {
+        $stmt=$db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt;
+    };
+    $old=$query("SELECT * FROM hr_board_notices WHERE id=2 AND kind='Quiz' FOR UPDATE")->fetch(PDO::FETCH_ASSOC);
+    $now=(new DateTimeImmutable('now',new DateTimeZone('Africa/Windhoek')))->format('Y-m-d H:i:s');
+    if (!$old || hash('sha256',$old['title'])!=='8f10dd3fcedf47b76cc2168023f981034807b50de1bef7bf2b39f32ee53b9340' ||
+        hash('sha256',$old['message'])!=='5c722eeb97439a77320b15b0bb1874a4df6ec607d0bb833aaa9c66506eb4c819' ||
+        $old['publish_at']!=='2026-12-16 08:15:00' || $now<$old['publish_at'] || $now>='2026-12-17 00:00:00' ||
+        $query('SELECT 1 FROM hr_board_quiz_reveals WHERE quiz_id=2')->fetchColumn()) throw new RuntimeException('source');
+    $content=json_decode($old['content'],true,512,JSON_THROW_ON_ERROR);
+    if ($content['seconds']!==120 || $content['limit']!==1 || count($content['questions'])!==10 ||
+        count($content['reflections'])!==2) throw new RuntimeException('settings');
+    $content['seconds']=360;
+    $content['previousId']=2;
+    $message='Let’s end the year with a quick look back at what we did together at Hambelela. Everyone has a fresh attempt, even if you’ve already played. You have six minutes for all 10 questions from the moment you press Start Quiz. You can go back and review your answers before submitting. Only this round counts. The highest score wins a special surprise!';
+    $read=static fn($id)=>$query('SELECT employee_id,attempts,completed_at FROM hr_board_recipients WHERE notice_id=? ORDER BY employee_id FOR UPDATE',[$id])->fetchAll(PDO::FETCH_ASSOC);
+    $before=$read(2);
+    $ids=array_column($before,'employee_id');
+    $eligible=$query("SELECT e.id FROM employees e WHERE e.status='active' AND EXISTS
+        (SELECT 1 FROM users u WHERE u.role='employee' AND u.active=1 AND u.employee_id=e.id) ORDER BY e.id")->fetchAll(PDO::FETCH_COLUMN);
+    if (count($ids)!==4 || $ids!==$eligible) throw new RuntimeException('scope');
+    $find=static fn()=>$query("SELECT * FROM hr_board_notices WHERE title=? AND kind='Quiz' AND withdrawn_at IS NULL FOR UPDATE",[$old['title']])->fetchAll(PDO::FETCH_ASSOC);
+    $existing=$find();
+    if (count($existing)!==1) throw new RuntimeException('duplicate');
+    $created=$old['withdrawn_at']===null;
+    $complete=0;
+    foreach ($before as $r) {
+        $tries=json_decode($r['attempts'],true,512,JSON_THROW_ON_ERROR);
+        if (!$tries) continue;
+        $attempt=end($tries);
+        if (!empty($attempt['auto']) && $attempt['deadlineMs']>(int)(microtime(true)*1000)) {
+            $db->rollBack();
+            echo '{"result":"wait"}';exit;
+        }
+        $complete++;
+    }
+    if ($created) {
+        if ((int)$existing[0]['id']!==2) throw new RuntimeException('identity');
+        if ($query('UPDATE hr_board_notices SET withdrawn_at=? WHERE id=2 AND withdrawn_at IS NULL',[$now])->rowCount()!==1)
+            throw new RuntimeException('conflict');
+        $query("INSERT INTO hr_board_notices(author,kind,title,message,audience,content,created_at,publish_at)
+            VALUES (?,'Quiz',?,?,?,?,?,?)",[$old['author'],$old['title'],$message,$old['audience'],json_encode($content,JSON_THROW_ON_ERROR),$now,$now]);
+        $id=(int)$db->lastInsertId();
+        $query("INSERT INTO hr_board_recipients(notice_id,employee_id,attempts)
+            SELECT ?,employee_id,'[]' FROM hr_board_recipients WHERE notice_id=2",[$id]);
+        $query("INSERT INTO hr_board_quiz_activity(notice_id,employee_id,reminder_at)
+            SELECT ?,employee_id,? FROM hr_board_recipients WHERE notice_id=2",[$id,$now]);
+    } else {
+        $id=(int)$existing[0]['id'];
+    }
+    $active=$find();
+    $fresh=$read($id);
+    if ($id===2 || count($active)!==1 || (int)$active[0]['id']!==$id || $active[0]['publish_at']>$now ||
+        json_decode($active[0]['content'],true,512,JSON_THROW_ON_ERROR)!==$content || $active[0]['message']!==$message ||
+        array_column($fresh,'employee_id')!==$ids || $read(2)!==$before ||
+        (int)$query('SELECT COUNT(reminder_at) FROM hr_board_quiz_activity WHERE notice_id=?',[$id])->fetchColumn()!==count($ids))
+        throw new RuntimeException('verification');
+    if ($created) foreach ($fresh as $r) {
+        if ($r['attempts']!=='[]' || $r['completed_at']!==null) throw new RuntimeException('attempt');
+    }
+    $summary=['id'=>$id,'released'=>$active[0]['publish_at'],'eligible'=>count($ids),'archived'=>$complete,'new'=>$created];
+    if (!openssl_public_encrypt(json_encode($summary),$sealed,'-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAlaG6nY16OaVGaMfLRG5b
+FF4ZeBGRUi/8aXTXUWxZmxSsE1UhCuscXefrYVBdLVZ9DYCjrMOWcc+Uk8cXMkFn
+TQZyVkQDuOUMePKc9wFXZd4UspTFSF9PuC9P6SamJQtiNDL6Morw2rJrYZ64fzVM
+v2lZdA16NlYU13x9r2pLgucYS8zceLp0/QOz1LPZj/oO4Lz6dK5rlvTYKv5aNiZM
+EQ/GooSuDGc6XjW67arD96fNcIC7EPKV14kp6Akb7MlIQ2D9Vn30QoYTViFUllR4
++IYPQrkVz5u2YYsIU3brcQcXDgl3pigKAssMnKtOTD5plF4+ar/Rnqqdly+Xr4Ej
+IbLDxiT7jQxPbl0OTHfuQvGaqQdKca6SStQjSu1OdDs63yTBmlApGt8qKbegHZVJ
+rWGLYVxOMzHcjAfp4mD1sgSpZuqjBtRoVw+Oz6T+3pZp42EsMuUduczqs8N0Wkw3
+PniFpODAaha2hYv+nXBw9WA43PMxZaNPekIAPoQG+J0/AgMBAAE=
+-----END PUBLIC KEY-----',OPENSSL_PKCS1_OAEP_PADDING)) throw new RuntimeException('seal');
+    $db->commit();
+    $published=$query('SELECT content FROM hr_board_notices WHERE id=? AND withdrawn_at IS NULL AND publish_at<=?',[$id,$now])->fetchColumn();
+    if (!$published || json_decode($published,true,512,JSON_THROW_ON_ERROR)!==$content) throw new RuntimeException('readback');
+    echo json_encode(['result'=>'verified','delivery'=>base64_encode($sealed)]);
+} catch(Throwable $e) {
+    if (isset($db)&&$db->inTransaction()) $db->rollBack();
+    echo json_encode(['result'=>'failed','line'=>$e->getLine()]);
+}

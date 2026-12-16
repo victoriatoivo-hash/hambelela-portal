@@ -252,6 +252,10 @@ final class HrNoticeBoard
                     }
                     continue;
                 }
+                if (isset($content['previousId'])) {
+                    $items[$id]['previousId']=$content['previousId'];
+                    if ($this->admin) $items[$id]['previousResults']=$this->previousResults($content['previousId']);
+                }
                 if (!$this->admin && !empty($content['seconds'])) {
                     $items[$id]+=['seconds'=>$content['seconds'],'limit'=>$content['limit'],'count'=>count($content['questions'])];
                 } else {

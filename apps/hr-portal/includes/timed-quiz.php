@@ -234,6 +234,22 @@ trait HrTimedQuiz
         return $result+['done'=>$done,'tries'=>$tries];
     }
 
+    // Archived attempts are display-only. Never add them to current standings.
+    private function previousResults(int $id): array
+    {
+        $rows=$this->query("SELECT r.employee_id,r.attempts FROM hr_board_recipients r
+            JOIN hr_board_notices n ON n.id=r.notice_id WHERE n.id=? AND n.withdrawn_at IS NOT NULL",[$id]);
+        $previous=[];
+        foreach ($rows as $row) {
+            $tries=json_decode($row['attempts'],true,512,JSON_THROW_ON_ERROR);
+            if ($tries) {
+                $last=end($tries);
+                $previous[$row['employee_id']]=['right'=>$last['right'],'elapsedMs'=>$last['elapsedMs']];
+            }
+        }
+        return $previous;
+    }
+
     // Review is bound to the scored questions and original, completed participants.
     // Optional feedback is never part of the decision or the published data.
     private static function reviewHash(array $questions,array $people): string

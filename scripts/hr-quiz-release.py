@@ -29,7 +29,7 @@ def release(ftp):
         if not before[p] or digest(before[p]) not in (h,digest(Path(p).read_bytes())):raise RuntimeError('Live baseline changed '+p)
     for p in NEW:
         if before[p] not in (None,Path(p).read_bytes()):raise RuntimeError('File exists '+p)
-    wanted={p:Path(p).read_bytes() for p in NEW+HOOKS}
+    wanted={p:Path(p).read_bytes() for p in NEW+HOOKS[2:]+HOOKS[:2]}
     for p,b in wanted.items():
         if p.endswith('.php'):
             result=subprocess.run(['php','-l'],input=b,capture_output=True)
@@ -60,7 +60,7 @@ def release(ftp):
         if failed:raise RuntimeError('Rollback needs review: '+', '.join(failed))
         print('Restored prior files')
         raise
-    print('Verified timed quiz upgrade')
+    runpy.run_path('scripts/hr-restart.py')['release'](ftp)
 
 if __name__=='__main__':
     host=os.environ['FTP_SERVER']
