@@ -78,6 +78,11 @@ foreach ([$a,$b] as $who) {
     deniedBoard(fn()=>$who->change($start));
 }
 checkBoard(itemFor($b,$id)['tries'][0]['right']===9);
+$staffResult=itemFor($b,$id);
+checkBoard(!isset($staffResult['tries'][0]['picks']) && !isset($staffResult['questions']) && !isset($staffResult['people']));
+$submitted=array_column(itemFor($admin,$id)['people'],null,'employeeId');
+checkBoard($submitted[33]['tries'][0]['picks']===array_merge(array_fill(0,9,1),[0]));
+checkBoard($submitted[22]['tries'][0]['picks']===array_fill(0,10,1));
 fixtureTime($db,$id,22,70000);fixtureTime($db,$id,33,30000);
 checkBoard(itemFor($admin,$id)['standings']['leaders']===['Test A']);
 $old=itemFor($a,$id);
@@ -144,6 +149,9 @@ deniedBoard(fn()=>$a->change(['action'=>'finish','revision'=>1]+$start));
 deniedBoard(fn()=>$a->change($start));
 $expired=itemFor($a,$id);
 $run=$expired['tries'][0];
+checkBoard(!isset($run['picks']));
+$autoPicks=array_column(itemFor($admin,$id)['people'],null,'employeeId')[22]['tries'][0]['picks'];
+checkBoard($autoPicks===array_merge([1],array_fill(0,9,null)));
 checkBoard($run['auto']&&$run['right']===1&&$run['elapsedMs']===120000&&$run['submittedMs']===$run['deadlineMs']);
 checkBoard(count($expired['tries'])===1&&$expired['done']&&$expired===itemFor($a,$id)&&count($expired['reflections'])===2);
 deniedBoard(fn()=>$admin->change(['id'=>$id]+$reveal));

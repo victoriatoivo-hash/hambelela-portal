@@ -11,7 +11,7 @@ if(!host || host.shadowRoot)return
 if(popup)document.body.append(host)
 // Isolate the HR typography and controls from both application shells.
 const root=host.attachShadow({mode:'open'})
-root.innerHTML=`<link rel="stylesheet" href="${new URL('notice-board.css',script.src).href}?v=activity1">
+root.innerHTML=`<link rel="stylesheet" href="${new URL('notice-board.css',script.src).href}?v=answers1">
 <svg style="position:absolute;width:0;height:0" aria-hidden="true"><symbol id="iMegaphone" viewBox="0 0 24 24"><path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14"/><path d="M8 6v8"/></symbol><symbol id="iX" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="iPlus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol><symbol id="iUsers" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol><symbol id="iChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="iEye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="iClipboardCheck" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></symbol><symbol id="iListChecks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol><symbol id="iMessageSquare" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol><symbol id="iLockKeyhole" viewBox="0 0 24 24"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></symbol><symbol id="iChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="iChevronLeft" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol><symbol id="iArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol><symbol id="iCheck" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="iClock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol><symbol id="iCalendarClock" viewBox="0 0 24 24"><path d="M16 2v3"/><path d="M17 15.5v1.7l1 .625"/><path d="M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935"/><path d="M3 9h9.873"/><path d="M8 2v3"/><circle cx="17" cy="17" r="5"/></symbol></svg><div id="boardContent"></div><dialog id="layer" aria-labelledby="dialogTitle"><div id="panel" class="panel"></div></dialog>
 <template id="art">
 <svg viewBox="0 0 184 100" class="leaves" aria-hidden="true">
@@ -39,6 +39,58 @@ function result(n,r=n){
 // The HR board shows authoritative attempt times. Never run a countdown from page load.
 const activityTime=ms=>new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Windhoek',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(ms)
 const eventTime=stamp=>stamp.slice(11,19)
+function canReview(n,person){
+ return admin&&n.kind==='Quiz'&&!n.scheduled&&person.tries.length>0
+}
+function reviewButton(n,person){
+ // A running attempt is separate from the server's submitted history.
+ if(!canReview(n,person))return ''
+ return `<button type="button" class="textlink viewAnswers" data-do="viewAnswers" data-id="${n.id}" data-employee="${person.employeeId}" aria-haspopup="dialog" aria-label="View answers for ${safe(person.name)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iEye"/></svg>View answers</button>`
+}
+function reviewAnswers(n,person){
+ if(!canReview(n,person))return
+ mode='answers'
+ const tries=person.tries
+ const attempts=tries.length>1?`<label>Submitted attempt<select id="reviewAttempt">${tries.map((run,i)=>
+  `<option value="${i}" ${i===tries.length-1?'selected':''}>Attempt ${i+1} · ${safe(when(run.at))}</option>`
+ ).join('')}</select></label>`:''
+ openPanel(`<div class="note answerReview">
+  <p class="mini">HR only · ${safe(n.title)}</p>
+  <div class="between"><h2>${safe(person.name)}</h2><strong id="reviewScore"></strong></div>
+  ${attempts}<div id="reviewBody"></div>
+ </div><div class="controls"><button class="btn" type="button" data-do="close">Close</button></div>`)
+ $('#dialogTitle').textContent='Answer review'
+ const draw=()=>{
+  const run=tries[$('#reviewAttempt')?.value??tries.length-1]
+  const total=n.questions.length
+  const rows=n.questions.map((q,i)=>{
+   const pick=run.picks[i],blank=pick==null,correct=pick===q.correct
+   const answer=value=>safe(String.fromCharCode(65+value)+'. '+q.options[value])
+   return `<li class="reviewItem ${correct?'correct':blank?'blank':'wrong'}">
+    <div class="between"><small>Question ${i+1}</small>
+     <span class="badge">${correct?'Correct':blank?'Unanswered':'Incorrect'}</span></div>
+    <h3>${safe(q.title)}</h3>
+    <p class="selected"><b>Selected</b>${blank?'No answer':answer(pick)}</p>
+    ${correct?'':`<p class="key"><b>Correct answer</b>${answer(q.correct)}</p>`}
+   </li>`
+  })
+  const right=run.right??n.questions.filter((q,i)=>run.picks[i]===q.correct).length
+  $('#reviewScore').textContent=right+'/'+total
+  $('#reviewBody').innerHTML=`<p class="mini">${run.auto?'Time expired':'Submitted'} · ${safe(when(run.at))} CAT${n.seconds?' · '+elapsed(run.elapsedMs):''}</p>
+   ${right<total?`<div class="reviewFilter" role="group" aria-label="Filter questions">
+    <button aria-pressed="true" type="button">All (${total})</button>
+    <button aria-pressed="false" type="button">Missed (${total-right})</button>
+   </div>`:''}
+   <ol class="reviewList">${rows.join('')}</ol>`
+  const buttons=root.querySelectorAll('.reviewFilter button')
+  buttons.forEach((button,i)=>button.onclick=()=>{
+   buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)))
+   $('.reviewList').classList.toggle('missedOnly',i===1)
+  })
+ }
+ draw()
+ if(attempts)$('#reviewAttempt').onchange=draw
+}
 function activity(n){
  const completed=n.people.filter(r=>r.done).length
  const active=n.people.filter(r=>r.running).length
@@ -55,7 +107,7 @@ function activity(n){
   const label=n.scheduled?'Scheduled':r.running?'In progress':r.done?'Completed':started?'Retry available':r.openedAt?'Opened':r.shownAt?'Pop-up shown':'Not started'
   const detail=r.running?`<strong data-deadline="${r.running.deadlineMs}"></strong>`:
    run?`<strong>${run.right}/${n.questions.length}</strong><small>${elapsed(run.elapsedMs)} elapsed</small>`:''
-  return `<div class="attendanceRow"><div><b>${safe(r.name)}</b><small>${events.join(' · ')}</small></div>
+  return `<div class="attendanceRow"><div><b>${safe(r.name)}</b><small>${events.join(' · ')}</small>${reviewButton(n,r)}</div>
    <div><span class="${r.done?'badge':'muted'}">${label}</span>${detail}</div></div>`
  }).join('')}</section>`
 }
@@ -315,7 +367,7 @@ function board(){
  return `<article class="card" data-notice="${n.id}"><div class="between">${badge(n)} <small>${future(n)?'Upcoming · ':''}${when(n.release)} CAT</small></div>
  <h2>${safe(n.title)}</h2><div class="meta"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iUsers"/></svg> ${safe(n.audience)} · ${n.people.length} assigned${n.due?' · Due '+due(n):''}</div>
  <p class="copy">${safe(n.body)}</p>${n.seconds?contest(n):n.kind==='Quiz'?answerKey(n):publicResult(n.quizResult)}${n.seconds?activity(n):`<details><summary><span class="progress"><span style="width:${count/n.people.length*100}%"></span></span>${count} of ${n.people.length} ${n.kind==='Task'?'completed':n.kind==='Announcement'?'acknowledged':'responded'} <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iChevronDown"/></svg></summary>
- ${n.people.map(r=>`<div class="person between"><b>${safe(r.name)}</b><span class="${r.done?'badge':'muted'}">${future(n)?'Scheduled':safe(result(n,r))} ${latest(r)?' · '+when(latest(r).at):''}</span></div>`).join('')}</details>`}
+ ${n.people.map(r=>`<div class="person between"><div><b>${safe(r.name)}</b>${reviewButton(n,r)}</div><span class="${r.done?'badge':'muted'}">${future(n)?'Scheduled':safe(result(n,r))} ${latest(r)?' · '+when(latest(r).at):''}</span></div>`).join('')}</details>`}
  <div class="between" style="margin-top:14px"><button data-do="preview" data-id="${i}" class="textlink"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iEye"/></svg> Preview notice</button><button class="textlink" data-do="withdraw" data-id="${i}">Withdraw</button></div>
  ${future(n)?`<button class="btn" data-do="publish" data-id="${i}">Publish now</button>`:''}</article>`
  }).join('')||(drafts.length?'':'<div class="card">No active notices. Select New notice to create one.</div>')}</div></section>`
@@ -627,6 +679,13 @@ root.addEventListener('click',async e=>{
     const fresh=data.findIndex(n=>n.id===id)
     if(fresh!==-1)read(fresh)
    }else read(i)
+   break
+  }
+  case 'viewAnswers':{
+   if(!admin)break
+   const n=data.find(row=>row.id===i)
+   const person=n?.people.find(r=>r.employeeId===Number(button.dataset.employee))
+   if(person)reviewAnswers(n,person)
    break
   }
   case 'reviewWinner':{

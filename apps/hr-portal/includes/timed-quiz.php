@@ -231,6 +231,11 @@ trait HrTimedQuiz
             if ($saved===false && !$this->admin) $result['reflections']=$content['reflections'];
             if ($saved!==false && $this->admin) $result['responses']=json_decode($saved,true);
         }
+        // Only HR can inspect submitted choices. An active employee still needs
+        // their own in-progress choices above to resume after a refresh.
+        if (!$this->admin) {
+            foreach ($tries as $index=>$attempt) unset($tries[$index]['picks']);
+        }
         return $result+['done'=>$done,'tries'=>$tries];
     }
 

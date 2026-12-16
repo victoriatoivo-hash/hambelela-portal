@@ -72,3 +72,28 @@ label{display:grid;gap:6px;font-weight:650;font-size:13px}.row{display:grid;grid
 .attendanceRow strong{color:var(--green);font-size:15px}
 .attendanceRow [data-deadline]{color:#995017}
 @media(max-width:480px){.attendance{padding:12px 10px 0}.attendanceRow{gap:8px}.attendanceRow .badge{font-size:11px;padding:4px 7px}.attendanceRow small{font-size:11px}}
+
+/* The individual review is confined to the HR dialog. */
+.hr .viewAnswers{display:flex;padding:5px 0 0;min-height:30px;gap:6px;font-weight:650}
+.viewAnswers svg{width:16px;height:16px}
+#layer:has(.answerReview){width:min(620px,calc(100% - 24px))}
+.answerReview{overflow-wrap:anywhere}
+.answerReview h2{margin:6px 0;font-size:21px}
+#reviewScore{color:var(--green);font-size:22px;white-space:nowrap}
+.answerReview label{margin:10px 0}
+.reviewFilter{display:flex;gap:4px;padding:4px;border-radius:11px;background:#f0f5f1;margin:16px 0 0}
+.reviewFilter button{flex:1;font-weight:650;font-size:13px;min-height:36px;border-radius:8px;color:var(--muted)}
+.reviewFilter [aria-pressed=true]{color:white;background:var(--green)}
+.reviewList{list-style:none;margin:0;padding:0}
+.reviewList.missedOnly .correct{display:none}
+.reviewItem{margin-top:14px;border:1px solid var(--line);border-radius:14px;padding:14px 16px;line-height:1.45}
+.reviewItem h3{font-size:15px;margin:8px 0 12px;font-weight:650}
+.reviewItem small{font-weight:600;color:var(--muted);font-size:12px}
+.reviewItem p{font-size:14px;margin-top:5px;color:#21593f}
+.reviewItem p b{display:block;font-size:12px;margin-bottom:2px}
+.reviewItem .key{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.reviewItem.wrong .selected{color:#9e3835}
+.reviewItem.wrong .badge{color:#9e3835;background:#fff0ed}
+.reviewItem.blank .selected{color:#89540b}
+.reviewItem.blank .badge{color:#89540b;background:#fff3db}
+@media(max-width:480px){.hr .viewAnswers{min-height:36px}.reviewItem{padding:12px}.answerReview h2{font-size:19px}}
