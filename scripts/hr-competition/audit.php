@@ -1,6 +1,6 @@
 <?php
 // Installed temporarily by the release runner with a unique token and a fixed expiry.
-if ($_SERVER['REQUEST_METHOD']!=='POST' || time()>__EXPIRES__ || !hash_equals('__DIGEST__',hash('sha256',$_SERVER['HTTP_X_REPORT_TOKEN']??''))) {http_response_code(404);exit;}
+if ($_SERVER['REQUEST_METHOD']!=='POST' || time()>filemtime(__FILE__)+720 || !hash_equals('__DIGEST__',hash('sha256',$_POST['credential']??''))) {http_response_code(403);exit;}
 ini_set('display_errors','0');
 header('Cache-Control: no-store');
 header('Content-Type: application/json');
@@ -43,7 +43,7 @@ try{
   if (!in_array($product,$ids,true)||$page<1||$page>80) exit;
   $batch=wc_get('orders',['product'=>$product,'after'=>'2025-12-31T23:59:59','before'=>'2026-12-16T07:30:00','per_page'=>100,
     'orderby'=>'id','order'=>'asc','page'=>$page,'_fields'=>'id,date_created,date_paid,status,refunds,customer_id,billing,created_via,meta_data,line_items,total'],30);
-  $hash=function($v){return $v?substr(hash_hmac('sha256',(string)$v,$_SERVER['HTTP_X_REPORT_TOKEN']),0,32):'';};
+  $hash=function($v){return $v?substr(hash_hmac('sha256',(string)$v,$_POST['credential']),0,32):'';};
   $orders=[];
   foreach($batch as $o) {
     if(!isset($o['id'],$o['status'],$o['billing'],$o['line_items'])) throw new Exception('incomplete');

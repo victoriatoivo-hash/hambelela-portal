@@ -1,4 +1,4 @@
-name: Check HR audience and sale coverage
+name: Verify active quiz audience and sale coverage
 on:
   push:
     branches: [codex/hr-timed-competition]

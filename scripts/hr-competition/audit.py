@@ -14,12 +14,12 @@ def audit(ftp):
     path='hr-report-'+secrets.token_hex(16)+'.php'
     src=Path('audit.php').read_text().replace('__EXPIRES__',str(int(time.time())+780)).replace('__DIGEST__',hashlib.sha256(token.encode()).hexdigest()).encode()
     def get(mode,**opts):
-        req=urllib.request.Request('https://portal.hambelelaorganic.com/'+path,data=urllib.parse.urlencode(dict(mode=mode,**opts)).encode(),headers={'X-Report-Token':token})
+        req=urllib.request.Request('https://portal.hambelelaorganic.com/'+path,data=urllib.parse.urlencode(dict(mode=mode,credential=token,**opts)).encode(),headers={'User-Agent':'Hambelela-Notice-Report/1.0','Accept':'application/json'})
         for i in range(3):
             try:
                 with urllib.request.urlopen(req,timeout=40) as f: return json.load(f)
             except Exception as e:
-                if i==2:return {'error':type(e).__name__}
+                if i==2:return {'error':type(e).__name__,'status':getattr(e,'code',None),'mime':str(e.headers.get('Content-Type')) if hasattr(e,'headers') else ''}
                 time.sleep(2)
     try:
         ftp.storbinary('STOR '+path,io.BytesIO(src))
