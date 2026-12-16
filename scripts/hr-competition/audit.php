@@ -33,11 +33,12 @@ try{
     $sales=$db->query("SELECT DATE_FORMAT(created_at,'%Y-%m'),COUNT(*),SUM(woo_order_id IS NULL),SUM(payment_status='paid') FROM ops_orders
       WHERE created_at BETWEEN '$from' AND '$to' GROUP BY 1")->fetchAll(PDO::FETCH_NUM);
     $tables=$db->query("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name REGEXP 'sales|_orders$|_order_items$'")->fetchAll(PDO::FETCH_COLUMN);
-    $paid=$db->query("SELECT i.woo_product_id,COUNT(DISTINCT o.id), COUNT(DISTINCT CASE WHEN LOWER(o.customer_contact) NOT LIKE '%walk%' THEN NULLIF(TRIM(o.customer_contact),'') END),
-      SUM(o.woo_order_id IS NULL),SUM(o.payment_source='pos') FROM ops_orders o JOIN ops_order_items i ON o.id=i.order_id
-      WHERE o.created_at BETWEEN '$from' AND '$to' AND i.woo_product_id IN (1119,20568,3944) AND o.deleted_at IS NULL AND o.payment_status='paid'
-      AND o.status NOT IN ('cancelled','canceled','failed','refunded','error_logged') AND COALESCE(o.refund_total,0)=0 GROUP BY 1")->fetchAll(PDO::FETCH_NUM);
-    report(compact('products','sales','tables','paid'));
+    $other=$db->query("SELECT i.woo_product_id, COUNT(DISTINCT o.id),COUNT(DISTINCT CASE WHEN LOWER(o.customer_contact) NOT LIKE '%walk%' THEN NULLIF(TRIM(o.customer_contact),'') END)
+      FROM ops_orders o JOIN ops_order_items i ON o.id=i.order_id WHERE o.created_at BETWEEN '$from' AND '$to'
+      AND (i.woo_product_id IN (1119,20568,3944) OR (i.product_name REGEXP 'african black|kojic|turmeric' AND i.product_name LIKE '%soap%'))
+      AND (o.woo_order_id IS NULL OR o.woo_order_id=0) AND o.payment_status='paid'
+      AND o.status NOT IN ('cancelled','canceled','failed','refunded','error_logged') GROUP BY 1")->fetchAll(PDO::FETCH_NUM);
+    report(compact('products','sales','tables','other'));
   }
   $product=(int)$_POST['product'];$page=(int)$_POST['page'];
   if (!in_array($product,$ids,true)||$page<1||$page>80) exit;

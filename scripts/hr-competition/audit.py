@@ -24,6 +24,7 @@ def audit(ftp):
     try:
         ftp.storbinary('STOR '+path,io.BytesIO(src))
         for mode in ('audience','portal'):report({mode:get(mode)})
+        return
         for p in (1119,20568,3944):
             records={}
             for page in range(1,81):
