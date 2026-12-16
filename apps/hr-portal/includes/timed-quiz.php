@@ -239,6 +239,23 @@ trait HrTimedQuiz
         return $result+['done'=>$done,'tries'=>$tries];
     }
 
+    // Named feedback is read only for the selected employee in HR answer review.
+    // Null means the form is still open. A saved array may contain skipped choices.
+    public function reviewFeedback(int $id,int $employee): ?array
+    {
+        if (!$this->admin) throw new DomainException('HR administration required.');
+        $row=$this->query("SELECT n.id,n.content,r.employee_id,r.completed_at,r.attempts
+            FROM hr_board_notices n JOIN hr_board_recipients r ON r.notice_id=n.id
+            WHERE n.id=? AND r.employee_id=? AND n.kind='Quiz' AND n.withdrawn_at IS NULL
+            AND n.publish_at<=? AND r.completed_at IS NOT NULL",[$id,$employee,self::now()])->fetch(PDO::FETCH_ASSOC);
+        if (!$row) throw new DomainException('Feedback unavailable.');
+        $content=json_decode($row['content'],true,512,JSON_THROW_ON_ERROR);
+        if (empty($content['seconds']) || empty($content['reflections'])) throw new DomainException('Feedback unavailable.');
+        $result=$this->timedResponse($row,$content,self::clockMs());
+        if (!$result['done'] || !$result['tries']) throw new DomainException('Feedback unavailable.');
+        return $result['responses']??null;
+    }
+
     // Archived attempts are display-only. Never add them to current standings.
     private function previousResults(int $id): array
     {

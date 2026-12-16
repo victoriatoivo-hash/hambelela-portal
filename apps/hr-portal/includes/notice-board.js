@@ -11,7 +11,7 @@ if(!host || host.shadowRoot)return
 if(popup)document.body.append(host)
 // Isolate the HR typography and controls from both application shells.
 const root=host.attachShadow({mode:'open'})
-root.innerHTML=`<link rel="stylesheet" href="${new URL('notice-board.css',script.src).href}?v=answers1">
+root.innerHTML=`<link rel="stylesheet" href="${new URL('notice-board.css',script.src).href}?v=feedback1">
 <svg style="position:absolute;width:0;height:0" aria-hidden="true"><symbol id="iMegaphone" viewBox="0 0 24 24"><path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14"/><path d="M8 6v8"/></symbol><symbol id="iX" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol><symbol id="iPlus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol><symbol id="iUsers" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></symbol><symbol id="iChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="iEye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol><symbol id="iClipboardCheck" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></symbol><symbol id="iListChecks" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol><symbol id="iMessageSquare" viewBox="0 0 24 24"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></symbol><symbol id="iLockKeyhole" viewBox="0 0 24 24"><circle cx="12" cy="16" r="1"/><rect x="3" y="10" width="18" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></symbol><symbol id="iChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol><symbol id="iChevronLeft" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol><symbol id="iArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol><symbol id="iCheck" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol><symbol id="iClock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6h4"/></symbol><symbol id="iCalendarClock" viewBox="0 0 24 24"><path d="M16 2v3"/><path d="M17 15.5v1.7l1 .625"/><path d="M21 8.936V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.935"/><path d="M3 9h9.873"/><path d="M8 2v3"/><circle cx="17" cy="17" r="5"/></symbol></svg><div id="boardContent"></div><dialog id="layer" aria-labelledby="dialogTitle"><div id="panel" class="panel"></div></dialog>
 <template id="art">
 <svg viewBox="0 0 184 100" class="leaves" aria-hidden="true">
@@ -47,6 +47,28 @@ function reviewButton(n,person){
  if(!canReview(n,person))return ''
  return `<button type="button" class="textlink viewAnswers" data-do="viewAnswers" data-id="${n.id}" data-employee="${person.employeeId}" aria-haspopup="dialog" aria-label="View answers for ${safe(person.name)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#iEye"/></svg>View answers</button>`
 }
+const answerText=(q,value)=>safe(String.fromCharCode(65+value)+'. '+q.options[value])
+async function loadFeedback(n,person,container){
+ // Keep the result local to this review, even if HR opens another employee while it loads.
+ container.innerHTML='<li class="mini">Loading feedback…</li>'
+ try{
+  const response=await fetch(url(`notice-board.php?api=1&feedback=${n.id}&employee=${person.employeeId}`),
+   {credentials:'same-origin',cache:'no-store',redirect:'error'})
+  if(!response.ok)throw new Error()
+  const {choices}=await response.json()
+  if(choices!==null&&(!Array.isArray(choices)||choices.length!==n.reflections.length))throw new Error()
+  container.innerHTML=n.reflections.map((q,i)=>{
+   const value=choices?.[i]
+   const empty=choices===null?'Not submitted':'Skipped'
+   return `<li class="reviewItem"><small>Question ${n.questions.length+i+1}</small>
+    <h3>${safe(q.title)}</h3>
+    <p>${value==null?empty:`<b>Selected</b>${answerText(q,value)}`}</p></li>`
+  }).join('')
+ }catch{
+  container.innerHTML='<li class="mini">Couldn’t load feedback. <button type="button" class="textlink">Try again</button></li>'
+  container.querySelector('button').onclick=()=>loadFeedback(n,person,container)
+ }
+}
 function reviewAnswers(n,person){
  if(!canReview(n,person))return
  mode='answers'
@@ -65,27 +87,38 @@ function reviewAnswers(n,person){
   const total=n.questions.length
   const rows=n.questions.map((q,i)=>{
    const pick=run.picks[i],blank=pick==null,correct=pick===q.correct
-   const answer=value=>safe(String.fromCharCode(65+value)+'. '+q.options[value])
    return `<li class="reviewItem ${correct?'correct':blank?'blank':'wrong'}">
     <div class="between"><small>Question ${i+1}</small>
      <span class="badge">${correct?'Correct':blank?'Unanswered':'Incorrect'}</span></div>
     <h3>${safe(q.title)}</h3>
-    <p class="selected"><b>Selected</b>${blank?'No answer':answer(pick)}</p>
-    ${correct?'':`<p class="key"><b>Correct answer</b>${answer(q.correct)}</p>`}
+    <p class="selected"><b>Selected</b>${blank?'No answer':answerText(q,pick)}</p>
+    ${correct?'':`<p class="key"><b>Correct answer</b>${answerText(q,q.correct)}</p>`}
    </li>`
   })
   const right=run.right??n.questions.filter((q,i)=>run.picks[i]===q.correct).length
+  // The optional questionnaire follows the final attempt only.
+  const feedback=person.done&&run===tries[tries.length-1]&&n.reflections?.length
   $('#reviewScore').textContent=right+'/'+total
   $('#reviewBody').innerHTML=`<p class="mini">${run.auto?'Time expired':'Submitted'} · ${safe(when(run.at))} CAT${n.seconds?' · '+elapsed(run.elapsedMs):''}</p>
-   ${right<total?`<div class="reviewFilter" role="group" aria-label="Filter questions">
-    <button aria-pressed="true" type="button">All (${total})</button>
-    <button aria-pressed="false" type="button">Missed (${total-right})</button>
+   ${right<total||feedback?`<div class="reviewFilter" role="group" aria-label="Filter questions">
+    <button aria-pressed="true" type="button">All${feedback?'':` (${total})`}</button>
+    ${right<total?`<button data-filter="missed" aria-pressed="false" type="button">Missed (${total-right})</button>`:''}
+    ${feedback?'<button data-filter="feedback" aria-pressed="false" type="button">Feedback</button>':''}
    </div>`:''}
-   <ol class="reviewList">${rows.join('')}</ol>`
+   <ol class="reviewList">${rows.join('')}</ol>
+   ${feedback?`<section class="reviewFeedback">
+    <h3>Optional feedback – unscored</h3>
+    <ol start="${total+1}" aria-live="polite"></ol>
+   </section>`:''}`
+  const optional=$('.reviewFeedback')
+  if(optional)void loadFeedback(n,person,optional.querySelector('ol'))
   const buttons=root.querySelectorAll('.reviewFilter button')
-  buttons.forEach((button,i)=>button.onclick=()=>{
+  buttons.forEach(button=>button.onclick=()=>{
    buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)))
-   $('.reviewList').classList.toggle('missedOnly',i===1)
+   const filter=button.dataset.filter
+   $('.reviewList').hidden=filter==='feedback'
+   $('.reviewList').classList.toggle('missedOnly',filter==='missed')
+   if(optional)optional.hidden=filter==='missed'
   })
  }
  draw()
@@ -422,6 +455,7 @@ function quizDisplay(n){
  if(n.done&&n.reflections){
   openPanel(`<form id="reflection"><div class="note">${badge(n)}<h2>${n.reflections.length===2?'Two optional questions':'Optional feedback'}</h2>${score}
    <p class="copy">Your score and finish time are saved. These answers are untimed and do not count towards the prize or your HR performance.</p>
+   <p class="mini">HR admins can see your name and choices. You can skip any or all of these questions.</p>
    ${publicResult(n.publishedResult)}${n.reflections.map((q,i)=>pick(`${n.count+i+1}. ${q.title}`,q.options,i,false)).join('')}
    </div><div class="controls"><button type="button" class="btn" id="skip">Skip</button><button class="btn primary">Save responses</button></div></form>`)
   const send=async skip=>{

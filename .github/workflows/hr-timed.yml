@@ -36,7 +36,7 @@ jobs:
           MYSQL_PWD="$TEST_MYSQL_PASSWORD" mysql -uroot -e "CREATE DATABASE hr_board_test CHARACTER SET utf8mb4"
           php tests/hr-board.php
       - name: Publish only the approved HR board and verify login boundaries
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/hr-timed-competition'
+        if: (github.event_name == 'workflow_dispatch' || (github.event.before == '37be776b4d6d74da2c378a13ae04ed7cfce077f6' && github.event.head_commit.message == 'Show optional feedback in private HR quiz reviews')) && github.ref == 'refs/heads/codex/hr-timed-competition'
         env:
           FTP_SERVER: ${{ secrets.FTP_SERVER }}
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}

@@ -29,6 +29,13 @@ try {
                 echo json_encode(['ok'=>true]);exit;
             }
         } elseif ($_SERVER['REQUEST_METHOD']==='GET') {
+            if (isset($_GET['feedback'])) {
+                $id=filter_input(INPUT_GET,'feedback',FILTER_VALIDATE_INT);
+                $employee=filter_input(INPUT_GET,'employee',FILTER_VALIDATE_INT);
+                if ($id<1 || $employee<1) throw new InvalidArgumentException('Select a quiz and employee.');
+                echo json_encode(['choices'=>$service->reviewFeedback($id,$employee)],JSON_THROW_ON_ERROR);
+                exit;
+            }
             if ($admin && !isset($_GET['progress'])) $service->initialize();
         } else {
             http_response_code(405);exit;

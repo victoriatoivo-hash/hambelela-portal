@@ -57,6 +57,7 @@ deniedBoard(fn()=>$admin->change($reveal));
 checkBoard(!isset(itemFor($admin,$id)['review']));
 $one=itemFor($a,$id);
 $two=itemFor($b,$id);
+deniedBoard(fn()=>$admin->reviewFeedback($id,22));
 checkBoard($one['running']['startedMs']<$two['running']['startedMs']);
 foreach([$one,$two] as $o) {
     checkBoard($o['running']['deadlineMs']-$o['running']['startedMs']===120000);
@@ -86,14 +87,22 @@ checkBoard($submitted[22]['tries'][0]['picks']===array_fill(0,10,1));
 fixtureTime($db,$id,22,70000);fixtureTime($db,$id,33,30000);
 checkBoard(itemFor($admin,$id)['standings']['leaders']===['Test A']);
 $old=itemFor($a,$id);
+$beforeFeedback=itemFor($admin,$id);
+checkBoard($admin->reviewFeedback($id,22)===null);
 $a->change(['action'=>'reflect','choices'=>[null,2]]+$start);
 $b->change(['action'=>'reflect','choices'=>[null,null]]+$start);
+checkBoard($admin->reviewFeedback($id,22)===[null,2]);
+checkBoard($admin->reviewFeedback($id,33)===[null,null]);
+deniedBoard(fn()=>$a->reviewFeedback($id,22));
+deniedBoard(fn()=>$b->reviewFeedback($id,22));
+deniedBoard(fn()=>$admin->reviewFeedback($id,44));
 checkBoard(itemFor($a,$id)['tries']===$old['tries']&&!isset(itemFor($a,$id)['reflections']));
 checkBoard(itemFor($admin,$id)['standings']['leaders']===['Test A']);
 checkBoard(!isset(itemFor($b,$id)['standings']));
 $review=itemFor($admin,$id);
 checkBoard($review['adminNote']==='Private scope' && $review['feedback'][1][2]===1);
-checkBoard(!isset($review['people'][0]['responses']) && !isset(itemFor($a,$id)['feedback']));
+checkBoard($review['review']===$beforeFeedback['review'] && $review['standings']===$beforeFeedback['standings']);
+checkBoard(!array_column($review['people'],'responses') && !isset(itemFor($a,$id)['feedback']));
 // Even after everyone finishes, the key and winner stay private.
 checkBoard(!isset(itemFor($a,$id)['publishedResult']) && !$a->view(true)['items']);
 $reveal['review']=$review['review'];
@@ -154,6 +163,9 @@ $autoPicks=array_column(itemFor($admin,$id)['people'],null,'employeeId')[22]['tr
 checkBoard($autoPicks===array_merge([1],array_fill(0,9,null)));
 checkBoard($run['auto']&&$run['right']===1&&$run['elapsedMs']===120000&&$run['submittedMs']===$run['deadlineMs']);
 checkBoard(count($expired['tries'])===1&&$expired['done']&&$expired===itemFor($a,$id)&&count($expired['reflections'])===2);
+$a->change(['action'=>'reflect','choices'=>[0,3]]+$start);
+checkBoard($admin->reviewFeedback($id,22)===[0,3] && itemFor($a,$id)['tries']===$expired['tries']);
+echo "Verified private HR feedback review, skipped and pending choices, and unchanged results.\n";
 deniedBoard(fn()=>$admin->change(['id'=>$id]+$reveal));
 checkBoard(!isset(itemFor($admin,$id)['review']));
 $admin->change(['action'=>'create','title'=>'Restricted quiz','who'=>'employee:22']+$sample);
@@ -196,6 +208,7 @@ echo "Verified quiz invitations, one visible pop-up, open tracking, privacy and 
 $a->change(['action'=>'answer','id'=>$quizId,'version'=>0,'revision'=>0,'question'=>0,'choice'=>1]);
 $a->change(['action'=>'finish','id'=>$quizId,'version'=>0,'revision'=>1]);
 $admin->change(['action'=>'withdraw','id'=>$quizId]);
+deniedBoard(fn()=>$admin->reviewFeedback($quizId,22));
 $admin->change(['action'=>'create','title'=>'Another round','who'=>'employee:22','seconds'=>360]+$sample);
 $round=$admin->view()['items'][0]['id'];
 $db->prepare("UPDATE hr_board_notices SET content=JSON_SET(content,'$.previousId',CAST(? AS UNSIGNED)) WHERE id=?")

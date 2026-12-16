@@ -342,7 +342,7 @@ final class HrNoticeBoard
             $items[$id]['standings']=self::standings($item['people']);
             if (!$item['scheduled'] && empty($item['announcementId']) && $items[$id]['standings']['complete'])
                 $items[$id]['review']=self::reviewHash($item['questions'],$item['people']);
-            // The HR dashboard needs counts only, never a named feedback report.
+            // The dashboard and live polling return counts only. Individual review is a separate HR read.
             foreach ($item['people'] as $index=>$person) {
                 foreach ($person['responses']??[] as $k=>$choice) {
                     if ($choice===null) continue;
