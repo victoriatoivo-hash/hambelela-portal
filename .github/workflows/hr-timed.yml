@@ -1,4 +1,4 @@
-name: Check additional channels and sale coverage
+name: Verify checkout and manual sale records
 on:
   push:
     branches: [codex/hr-timed-competition]

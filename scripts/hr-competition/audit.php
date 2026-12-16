@@ -11,6 +11,8 @@ try{
     $db=db();
     $recipients=$db->query("SELECT count(*) eligible, sum(lower(trim(e.first_name))='moses') flagged FROM employees e WHERE e.status='active'
       AND EXISTS (SELECT 1 FROM users u WHERE u.employee_id=e.id AND u.role='employee' AND u.active=1)")->fetch(PDO::FETCH_ASSOC);
+    $recipients['eligibleIds']=array_map('intval',$db->query("SELECT e.id FROM employees e WHERE e.status='active'
+      AND EXISTS (SELECT 1 FROM users u WHERE u.employee_id=e.id AND u.role='employee' AND u.active=1) ORDER BY e.id")->fetchAll(PDO::FETCH_COLUMN));
     $admin=$db->query("SELECT count(*) FROM users WHERE active=1 AND role='admin'")->fetchColumn();
     $quizzes=$db->query("SELECT n.id,n.publish_at,COUNT(r.employee_id) recipients,
       SUM(r.completed_at IS NOT NULL OR r.attempts<>'[]') started, JSON_LENGTH(n.content,'$.questions') questions,
@@ -44,6 +46,19 @@ try{
   if (!in_array($product,$ids,true)||$page<1||$page>80) exit;
   $batch=wc_get('orders',['product'=>$product,'after'=>'2025-12-31T23:59:59','before'=>'2026-12-16T07:30:00','per_page'=>100,
     'orderby'=>'id','order'=>'asc','page'=>$page,'_fields'=>'id,date_created,date_paid,status,refunds,customer_id,billing,created_via,meta_data,line_items,total'],30);
+  $manual=[];
+  if($page===1 && $product!==20568){
+    $ids=$db->prepare("SELECT DISTINCT o.woo_order_id FROM ops_orders o JOIN ops_order_items i ON o.id=i.order_id WHERE o.created_at BETWEEN ? AND ?
+      AND i.woo_product_id=0 AND lower(i.product_name) LIKE ? AND o.woo_order_id>0");
+    $ids->execute([$from,$to,$product===1119?'african black%soap%':'turmeric%soap%']);
+    $manual=array_map('intval',$ids->fetchAll(PDO::FETCH_COLUMN));
+    if($manual) {
+      $extra=wc_get('orders',['include'=>implode(',',$manual),'per_page'=>100,'after'=>'2025-12-31T23:59:59','before'=>'2026-12-16T07:30:00',
+        '_fields'=>'id,date_created,date_paid,status,refunds,customer_id,billing,created_via,meta_data,line_items,total'],30);
+      if(count($extra)!==count($manual)) throw new Exception('incomplete');
+      $batch=array_merge($batch,$extra);
+    }
+  }
   $hash=function($v){return $v?substr(hash_hmac('sha256',(string)$v,$_POST['credential']),0,32):'';};
   $orders=[];
   foreach($batch as $o) {
@@ -55,7 +70,7 @@ try{
     $email=strtolower(trim($b['email']??''));
     $name=strtolower(trim(($b['first_name']??'').' '.($b['last_name']??'')));
     $walk=(bool)preg_match('/walk[ -]?in|cash customer|generic customer|showgrounds/',$name.' '.$email.' '.($b['phone']??''));
-    $match=false;foreach($o['line_items'] as $item)if((int)$item['product_id']===$product&&$item['quantity']>0)$match=true;
+    $match=in_array((int)$o['id'],$manual,true);foreach($o['line_items'] as $item)if((int)$item['product_id']===$product&&$item['quantity']>0)$match=true;
     $orders[]=[$hash($o['id']),$source,$o['status'],!empty($o['date_paid'])&&$o['date_paid']<'2026-12-16T07:30:00',!empty($o['refunds']),$match,
        $walk,$hash($o['customer_id']??0),$hash(strlen($phone)>=8?$phone:''),$hash(strpos($email,'@')!==false?$email:''),substr($o['date_created'],0,7)];
   }

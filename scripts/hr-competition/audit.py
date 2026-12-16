@@ -24,13 +24,12 @@ def audit(ftp):
     try:
         ftp.storbinary('STOR '+path,io.BytesIO(src))
         for mode in ('audience','portal'):report({mode:get(mode)})
-        return
         for p in (1119,20568,3944):
             records={}
             for page in range(1,81):
                 ftp.voidcmd('NOOP')
                 rows=get('web',product=p,page=page)
-                if not isinstance(rows,list) or (rows and rows[0][0] in records):
+                if not isinstance(rows,list) or (rows and all(row[0] in records for row in rows)):
                     report({'product':p,'incomplete':page,'reason':rows if isinstance(rows,dict) else 'repeated'})
                     break
                 records.update({row[0]:row[1:] for row in rows})
