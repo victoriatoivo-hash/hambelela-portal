@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace Hambelela\Delivery;
+require_once __DIR__.'/OrderDispatchReview.php';
 require_once __DIR__.'/DeliveryPolicy.php';
 require_once __DIR__.'/OrderDispatchBalance.php';
 
@@ -18,13 +19,13 @@ final class OrderBalanceAdapter
         $lock=$db->inTransaction()?' FOR UPDATE':'';
         $s=$db->prepare('SELECT * FROM ops_orders WHERE id=?'.$lock);$s->execute([$job['order_id']]);$order=$s->fetch(\PDO::FETCH_ASSOC);
         if(!$order)throw new \DomainException('Order unavailable.');
-        $s=$db->prepare("SELECT metadata_json FROM delivery_events WHERE delivery_id=? AND event_type='arranged' ORDER BY id LIMIT 1");$s->execute([$job['id']]);$metadata=json_decode((string)$s->fetchColumn(),true);
+        $metadata=OrderDispatchReview::snapshot($db,(int)$job['id']);
         if(!empty($metadata['order_dispatch'])){
             // Existing dispatches retain their original payment interpretation.
             if(($metadata['order_dispatch']['payment_policy']??'')!=='portal_cash_confirmation')unset($order['portal_paid_confirmed']);
             $s=$db->prepare("SELECT COALESCE(SUM(delivery_fee_cents),0) FROM delivery_receipts WHERE delivery_id=? AND status='reconciled'");$s->execute([$job['id']]);
             $balance=OrderDispatchBalance::read($db,$order,(int)$job['fee_cents'],(int)$s->fetchColumn());
-            if($balance['total_cents']!==(int)$metadata['order_dispatch']['total_cents'])throw new \DomainException('Order total changed after dispatch. Review before collection.');
+            if($balance['total_cents']!==(int)$metadata['order_dispatch']['total_cents'])throw new \DomainException('The order total changed. Open Orders → Arrange delivery to review the revised total before handover.');
             return ['order_goods'=>$balance['goods_due'],'delivery_fee'=>$balance['fee_due'],'partner_cod'=>0];
         }
         $s=$db->prepare('SELECT amount_cents,source FROM order_payment_allocations WHERE order_id=?'.$lock);$s->execute([$job['order_id']]);$allocations=$s->fetchAll(\PDO::FETCH_ASSOC);

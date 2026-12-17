@@ -41,7 +41,7 @@ final class OrderDeliveryTracking
         }
         $job['arrangement']=$first['arranged']??null;
         $job['requested_time']=$last['deadline_updated']['data']['deadline']??null;
-        $job['payment_arrangement']=$first['arranged']['data']['payment_arrangement']??'Not recorded';
+        $job['payment_arrangement']=$last['order_total_reviewed']['data']['payment_arrangement']??$first['arranged']['data']['payment_arrangement']??'Not recorded';
         $custody=DeliveryCustody::read($this->db,$job);
         $job['custody']=$custody;
         $job['handover']=$custody['handover']?($last['parcel_collected']??null):null;

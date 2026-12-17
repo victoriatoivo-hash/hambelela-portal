@@ -25,9 +25,10 @@ final class CoreApi
                 unset($result['shipping_evidence']);$this->db->rollBack();return $result;
             }catch(\Throwable $e){if($this->db->inTransaction())$this->db->rollBack();throw $e;}
         }
-        if(in_array($action,['handover_exception','parcel_collected','cash_handover','front_complete','deadline','inline','note','fail','revise','cancel','receipt_issue','resolve_receipt_issue'],true)){
+        if(in_array($action,['review_order_total','handover_exception','parcel_collected','cash_handover','front_complete','deadline','inline','note','fail','revise','cancel','receipt_issue','resolve_receipt_issue'],true)){
             $balance=new OrderBalanceAdapter();$service=new DeliveryService($this->db,array_keys($this->methods),static function($db,$job)use($balance){return $balance->read($db,$job);});
             switch($action){
+                case 'review_order_total':return $service->reviewOrderTotal($actor,$id,$uuid,(string)($body['verification']??''),$this->shippingSource);
                 case 'handover_exception':return $service->pickupException($actor,$id,$uuid,(string)($body['reason']??''));
                 case 'parcel_collected':return $service->pickup($actor,$id,$uuid,(int)($body['driver']??0),$body);
                 case 'cash_handover':return $service->handover($actor,$id,$uuid,(int)($body['receipt']??0),DeliveryPolicy::cents((string)($body['amount']??'')));

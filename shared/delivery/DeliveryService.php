@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace Hambelela\Delivery;
+require_once __DIR__.'/OrderDispatchReview.php';
 require_once __DIR__.'/DeliveryPolicy.php';
 require_once __DIR__.'/NotificationOutbox.php';
 require_once __DIR__.'/DeliveryDeadline.php';
@@ -133,7 +134,7 @@ final class DeliveryService
             $this->exec("UPDATE delivery_jobs SET status='out_for_delivery',started_at=UTC_TIMESTAMP(),updated_at=UTC_TIMESTAMP(),version=version+1 WHERE id=?",[$id]);
             $result=['id'=>$id,'status'=>'out_for_delivery'];
             if($c['tracking_version']&&$c['exception']&&!$c['handover']){
-                $a=$this->row("SELECT metadata_json FROM delivery_events WHERE delivery_id=? AND event_type='arranged' ORDER BY id LIMIT 1",[$id]);$m=json_decode((string)$a['metadata_json'],true);
+                $m=OrderDispatchReview::snapshot($this->db,$id);
                 if(($m['payment_arrangement']??'')==='cod'){
                     require_once dirname(__DIR__).'/epi/Support.php';require_once dirname(__DIR__).'/epi/BusinessTimeEngine.php';
                     $local=new \DateTimeImmutable('now',new \DateTimeZone('Africa/Windhoek'));
@@ -335,6 +336,20 @@ final class DeliveryService
             [$key,$job['id'],$receipt,$job['partner_id'],$account,$amount,$employee]);
     }
 
+    public function reviewOrderTotal(array $actor,int $id,string $uuid,string $verification,?\Closure $get):array
+    {
+        $authorize=static fn($job)=>OrderDispatchReview::authorize($actor,$job);
+        $job=$this->row('SELECT * FROM delivery_jobs WHERE id=?',[$id]);
+        if(!$job)throw new \DomainException('Delivery unavailable.');
+        $authorize($job);
+        if(!$get||!preg_match('/^[a-f0-9]{64}$/D',$verification))
+            throw new \DomainException('Reopen Arrange delivery and review the latest order first.');
+        // No network calls while holding the delivery or order lock.
+        $evidence=WooShippingSource::fetch($this->db,(int)$job['order_id'],$get);
+        return $this->command($actor,$id,$uuid,'order_total_reviewed',[$verification],$authorize,
+            fn($locked)=>OrderDispatchReview::apply($this->db,$actor,$locked,$verification,$evidence));
+    }
+
     public function pickup(array $actor,int $id,string $uuid,int $driver,array $details=[]):array
     {
         $request=isset($details['parcel_count'])?[$driver,(int)$details['parcel_count']]:[$driver];
@@ -349,8 +364,7 @@ final class DeliveryService
             $count=filter_var($details['parcel_count']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>1000]]);
             if(isset($details['parcel_count'])&&$count===false)throw new \DomainException('Invalid parcel count.');
             if($custody['tracking_version']&&$count===false&&($details['confirmed']??false)!==true)throw new \DomainException('Confirm that the parcels have been handed to the driver.');
-            $a=$this->row("SELECT metadata_json FROM delivery_events WHERE delivery_id=? AND event_type='arranged' ORDER BY id DESC LIMIT 1",[$id]);
-            $m=json_decode((string)($a['metadata_json']??''),true);
+            $m=OrderDispatchReview::snapshot($this->db,$id);
             $now=new \DateTimeImmutable('now',new \DateTimeZone('UTC'));
             $result=['parcel_count'=>$count===false?null:$count,'driver_id'=>$driver,'recorded_by'=>$actor['id'],'dispatch_at'=>$now->format('Y-m-d H:i:s'),'expected_cents'=>array_sum($this->remaining($j)),'payment_arrangement'=>$m['payment_arrangement']??'not recorded'];
             if($result['payment_arrangement']==='cod'&&!$this->row("SELECT id FROM delivery_events WHERE delivery_id=? AND event_type='started' AND JSON_EXTRACT(metadata_json,'$.front_cod_due_utc') IS NOT NULL LIMIT 1",[$id])){

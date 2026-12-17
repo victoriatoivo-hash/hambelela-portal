@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace Hambelela\Delivery;
+require_once __DIR__.'/OrderDispatchReview.php';
 require_once __DIR__.'/DeliveryPolicy.php';
 
 /** Server-fetched evidence only. No writes and no HTTP requests inside DB locks. */
@@ -76,7 +77,7 @@ final class WooShippingSource
         }else DeliveryPolicy::requireAssignedDriver($actor,$job);
         if($job['source']==='partner')return null;
         $evidence=self::fetch($db,(int)$job['order_id'],$get);
-        $s=$db->prepare("SELECT metadata_json FROM delivery_events WHERE delivery_id=? AND event_type='arranged' ORDER BY id LIMIT 1");$s->execute([$id]);$metadata=json_decode((string)$s->fetchColumn(),true);
+        $metadata=OrderDispatchReview::snapshot($db,(int)$id);
         $original=$metadata['shipping_verification']??null;
         $expectedIncluded=!empty($job['additional_delivery'])?($original['included_cents']??null):(int)$job['fee_order_component_cents'];
         if(!$original||$evidence['order_total_cents']!==($original['order_total_cents']??null)||$evidence['included_cents']!==$expectedIncluded)

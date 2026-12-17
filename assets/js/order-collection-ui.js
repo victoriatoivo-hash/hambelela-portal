@@ -48,6 +48,6 @@ function startStyle(){if(document.querySelector('link[data-order-collection-styl
 export async function open(order,editPayment,host){
   startStyle();
   if(!document.querySelector('link[data-delivery-panel-style]')){const link=document.createElement('link');link.rel='stylesheet';link.dataset.deliveryPanelStyle='';link.href=new URL('../css/order-delivery-panel.css?v=20261121h',import.meta.url);document.head.append(link);}
-  const {renderDelivery}=await import('./order-delivery-panel.js?v=20261207-default-driver1');
+  const {renderDelivery}=await import('./order-delivery-panel.js?v=20261217-order-review1');
   return renderDelivery(order,editPayment,host,api,remember,paint);
 }

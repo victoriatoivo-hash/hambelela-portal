@@ -2,6 +2,7 @@
 declare(strict_types=1);
 use Hambelela\Delivery\DeliveryPolicy;
 use Hambelela\Delivery\FrontSession;
+use Hambelela\Delivery\OrderDispatchReview;
 require_once dirname(__DIR__,2).'/config.php';
 require_once BASE_PATH.'/shared/delivery/ReleaseFlags.php';
 header('Content-Type: application/json');
@@ -11,6 +12,7 @@ if(!defined('DELIVERY_ENABLED')||DELIVERY_ENABLED!==true){http_response_code(503
 require_once BASE_PATH.'/apps/operations/operations.php';
 require_once BASE_PATH.'/shared/delivery/FrontSession.php';
 require_once BASE_PATH.'/shared/delivery/OrderDeliveryTracking.php';
+require_once BASE_PATH.'/shared/delivery/OrderDispatchReview.php';
 require_once BASE_PATH.'/shared/delivery/OrderDispatchBalance.php';
 require_once BASE_PATH.'/shared/delivery/PortalOrderRepository.php';
 try{
@@ -47,6 +49,12 @@ try{
         $result['payment_revision']=hash('sha256',json_encode([$order['payment_version']??null,$order['payment_updated_at']??null,$result['order_summary']],JSON_THROW_ON_ERROR));
         $result['server_now']=gmdate('Y-m-d H:i:s');
         if($job){
+            $result['order_items']=OrderDispatchReview::items($db,$orderId);
+            try{
+                $result['total_review']=OrderDispatchReview::preview($db,$actor,$job,$order,$result['order_items'],$result['order_summary']);
+            }catch(DomainException $e){
+                $result['total_review']=['error'=>$e->getMessage()];
+            }
             $limit=30;$before=max(0,(int)($_GET['before']??0));
             $h=$db->prepare('SELECT v.id,v.event_type,v.created_at,v.metadata_json,e.full_name actor FROM delivery_events v LEFT JOIN ops_employees e ON e.id=v.employee_id WHERE v.delivery_id=?'.($before?' AND v.id<?':'').' ORDER BY v.id DESC LIMIT 31');
             $h->execute($before?[$job['id'],$before]:[$job['id']]);$events=$h->fetchAll(PDO::FETCH_ASSOC);
