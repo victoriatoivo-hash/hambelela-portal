@@ -1,0 +1,25 @@
+name: Compare delivery workflow with deployed order review
+on:
+  push:
+    branches: [codex/arranged-order-revision]
+    paths: [.github/workflows/dispatch-review.yml]
+permissions:
+  contents: read
+concurrency:
+  group: production-delta-deployment
+  cancel-in-progress: false
+jobs:
+  compare:
+    if: github.event.head_commit.message == 'Compare delivery and handover sources before updating financial review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify deployed delivery source revisions
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: python3 scripts/dispatch-compare.py
