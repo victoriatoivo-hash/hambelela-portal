@@ -15,7 +15,7 @@ final class OrderCollectionPayment
             && strtolower(trim((string)($allocation['payment_method']??'')))==='cash'
             && ($allocation['source']??'')!=='delivery';
     }
-    public static function paid(array $order,array $allocations,int $total):int
+    public static function paid(array $order,array $allocations,int $total,bool $dispatchRead=false):int
     {
         $paid=0;$raw=0;
         foreach($allocations as $row){
@@ -24,8 +24,10 @@ final class OrderCollectionPayment
             $raw+=$amount;
             if(!self::unconfirmedCash($order,$row))$paid+=$amount;
         }
-        if($raw>$total)throw new \DomainException('Order is overpaid; review it in Orders.');
-        if(array_key_exists('portal_paid_confirmed',$order)&&$order['portal_paid_confirmed']!==null&&(bool)$order['portal_paid_confirmed'])return $total;
+        // A reduced order total must not block a read-only delivery quote.
+        // Financial reconciliation keeps its existing strict validation.
+        if(!$dispatchRead&&$raw>$total)throw new \DomainException('Order is overpaid; review it in Orders.');
+        if(array_key_exists('portal_paid_confirmed',$order)&&$order['portal_paid_confirmed']!==null&&(bool)$order['portal_paid_confirmed'])return $dispatchRead?max($total,$paid):$total;
         if(!$allocations){
             if(self::unconfirmedCash($order,['payment_method'=>$order['payment_method']??'','source'=>$order['payment_source']??'']))return 0;
             if(($order['payment_status']??'')==='paid')return $total;

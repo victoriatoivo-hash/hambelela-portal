@@ -33,8 +33,8 @@ final class DriverAssignments
             (SELECT COUNT(*) FROM delivery_receipts r WHERE r.delivery_id=j.id AND r.status IN ('collected','issue')) pending_receipts,
             (SELECT COUNT(*) FROM delivery_receipts r WHERE r.delivery_id=j.id AND r.status='reversed') reversed_receipts
             FROM delivery_jobs j LEFT JOIN ops_orders o ON o.id=j.order_id
-            WHERE j.driver_employee_id=? AND (j.scheduled_date=? OR $pendingIssue) AND j.status<>'cancelled' $assignmentWhere ORDER BY j.id");
-        $params=[$employeeId,$date];if($assignmentId!==null)$params[]=$assignmentId;
+            WHERE j.driver_employee_id=? AND (j.scheduled_date=? OR (j.scheduled_date<? AND j.status='out_for_delivery' AND j.delivered_at IS NULL AND j.completed_at IS NULL) OR $pendingIssue) AND j.status<>'cancelled' $assignmentWhere ORDER BY j.id");
+        $params=[$employeeId,$date,$date];if($assignmentId!==null)$params[]=$assignmentId;
         $q->execute($params);$deliveries=[];
         foreach($q->fetchAll(\PDO::FETCH_ASSOC) as $row){
             // A job with no dispatch audit is not a released assignment.
