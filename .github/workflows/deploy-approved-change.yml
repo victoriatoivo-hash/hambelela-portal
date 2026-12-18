@@ -37,6 +37,11 @@ jobs:
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
           STAGE: ${{ inputs.cashbook_stage }}
         run: python3 scripts/deploy-delivery-cashbook.py "$STAGE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cashbook-check
+          path: cashbook-check.cms
+          retention-days: 1
   deploy-orders-marketing-packed-by:
     if: inputs.approved_sha == '32d1d216fefc08375e4a5f994f14b6f09ef4e281'
     runs-on: ubuntu-latest
