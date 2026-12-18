@@ -3,9 +3,11 @@ declare(strict_types=1);
 namespace Hambelela\Delivery;
 require_once __DIR__.'/DeliveryPolicy.php';
 require_once __DIR__.'/Cashbook.php';
+require_once __DIR__.'/CashbookCorrections.php';
 
 final class AccountingService
 {
+    use CashbookCorrections;
     private \PDO $db;
     public function __construct(\PDO $db){$this->db=$db;}
     private function rows(string $sql,array $params=[]):array{$s=$this->db->prepare($sql);$s->execute($params);return $s->fetchAll(\PDO::FETCH_ASSOC);}
@@ -94,22 +96,9 @@ final class AccountingService
         $date=self::date((string)($body['date']??''));$category=(string)($body['category']??'');$amount=DeliveryPolicy::cents((string)($body['amount']??''));$description=trim((string)($body['description']??''));$supplier=trim((string)($body['supplier']??''));$paid=!empty($body['paid']);$replace=(int)($body['replace_id']??0);$reason=trim((string)($body['reason']??''));
         if(!in_array($category,['Fuel','Airtime / Data','Bike Maintenance','Repair','Parking','Other'],true)||$amount<=0||$description===''||strlen($description)>2000||strlen($supplier)>190||($replace&&strlen($reason)<5)||strlen($reason)>500)throw new \DomainException('Check expense category, positive amount, description and correction reason.');
         if($cashbook && (!$paid || $replace))throw new \DomainException('Record an actual cash payment from the fund.');
-        $paidAt=null;
+        $paidAt=$cashbook?Cashbook::effectiveTime((string)($body['effective_time']??'')):null;
         $payload=[$date,$category,$amount,$description,$supplier,$paid,$replace,$reason];
-        if($cashbook){
-            // Older open forms supplied a single local date/time field.
-            $stamp=(string)($body['effective_time']??'');
-            $clock=(string)($body['time']??'');
-            if($stamp!=='' && (substr($stamp,0,10)!==$date || $clock!==''))
-                throw new \DomainException('Check the payment date and time.');
-            if($clock!=='')$stamp=$date.'T'.$clock;
-            $today=(new \DateTimeImmutable('now',new \DateTimeZone('Africa/Windhoek')))->format('Y-m-d');
-            // Sort date-only historical payments at the start of their local day.
-            // The expense log always retains the actual time of capture.
-            $paidAt=Cashbook::effectiveTime($stamp!==''?$stamp:($date===$today?'':$date.'T00:00'));
-            // A date-only retry after midnight must still match the original request.
-            $payload[]=$stamp===''?null:$paidAt;
-        }
+        if($cashbook)$payload[]=$paidAt;
         return $this->run($actor,$cashbook?'delivery_cashbook_manage':'delivery_accounting_expenses_manage',$uuid,'expense_saved',$payload,function()use($actor,$date,$category,$amount,$description,$supplier,$paid,$replace,$reason,$paidAt,$cashbook){
             if($replace)$this->reverseExpense($actor,$replace,$reason);
             $this->write('INSERT INTO delivery_expenses(expense_date,category,amount_cents,paid,paid_at,supplier,description,created_by_employee_id) VALUES(?,?,?,?,IF(?=1,COALESCE(?,UTC_TIMESTAMP()),NULL),?,?,?)',[$date,$category,$amount,(int)$paid,(int)$paid,$paidAt,$supplier,$description,$actor['id']]);$id=(int)$this->db->lastInsertId();
@@ -121,10 +110,13 @@ final class AccountingService
     private function reverseExpense(array $actor,int $id,string $reason):void
     {
         $rows=$this->rows('SELECT * FROM delivery_expenses WHERE id=? FOR UPDATE',[$id]);$old=$rows[0]??null;if(!$old||$old['reversed_at']!==null)throw new \DomainException('Expense already corrected or unavailable.');
+        $state=$this->rows("SELECT trashed FROM delivery_cashbook_entry_state WHERE entry_kind='expense' AND entry_id=? FOR UPDATE",[$id]);
+        if($state && (int)$state[0]['trashed'])throw new \DomainException('Restore this expense from Cashbook Trash before correcting it.');
         $this->write('UPDATE delivery_expenses SET reversed_at=UTC_TIMESTAMP(),reversed_by_employee_id=?,reversal_reason=? WHERE id=?',[$actor['id'],$reason,$id]);
         if((int)$old['paid']){
-            $entries=$this->rows("SELECT id,amount_cents FROM delivery_ledger WHERE expense_id=? AND account='expense_paid' AND reversal_of IS NULL FOR UPDATE",[$id]);if(count($entries)!==1)throw new \DomainException('Expense ledger needs review.');
-            $this->write("INSERT INTO delivery_ledger(event_key,expense_id,account,amount_cents,employee_id,reversal_of,reason) VALUES(?,?,'expense_paid',?,?,?,?)",['expense:'.$id.':reversal',$id,-(int)$entries[0]['amount_cents'],$actor['id'],$entries[0]['id'],$reason]);
+            $entries=$this->rows("SELECT id,amount_cents FROM delivery_ledger WHERE expense_id=? AND account='expense_paid' AND event_key=CONCAT('expense:',expense_id) AND reversal_of IS NULL FOR UPDATE",[$id]);if(count($entries)!==1)throw new \DomainException('Expense ledger needs review.');
+            $net=(int)$this->rows("SELECT COALESCE(SUM(amount_cents),0) n FROM delivery_ledger WHERE expense_id=? AND account='expense_paid'",[$id])[0]['n'];
+            $this->write("INSERT INTO delivery_ledger(event_key,expense_id,account,amount_cents,employee_id,reversal_of,reason) VALUES(?,?,'expense_paid',?,?,?,?)",['expense:'.$id.':reversal',$id,-$net,$actor['id'],$entries[0]['id'],$reason]);
         }
     }
     public function voidExpense(array $actor,string $uuid,int $id,string $reason):array

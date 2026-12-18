@@ -21,8 +21,9 @@ final class Cashbook
     {
         if($value==='')return null;
         $zone=new \DateTimeZone('Africa/Windhoek');
-        $date=\DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$value,$zone);
-        if(!$date || $date->format('Y-m-d\TH:i')!==$value || $date->format('Y-m-d')<self::FIRST_DAY || $date>new \DateTimeImmutable('now',$zone)){
+        $format=strlen($value)===19?'Y-m-d\TH:i:s':'Y-m-d\TH:i';
+        $date=\DateTimeImmutable::createFromFormat('!'.$format,$value,$zone);
+        if(!$date || $date->format($format)!==$value || $date->format('Y-m-d')<self::FIRST_DAY || $date>new \DateTimeImmutable('now',$zone)){
             throw new \DomainException('Choose a time from 1 December 2026 through now (Namibia time).');
         }
         return $date->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
@@ -72,14 +73,16 @@ final class Cashbook
             CONCAT('Delivery fee from Bookkeeping #',f.bookkeeping_id) FROM delivery_cashbook_bookkeeping_fees f WHERE f.amount_cents>0
         UNION ALL SELECT DATE_SUB(k.transaction_date,INTERVAL 2 HOUR),DATE_SUB(k.transaction_date,INTERVAL 2 HOUR),
             4,k.id,CONCAT('Bookkeeping #',k.id),CAST(ROUND(k.cash_out*100) AS SIGNED),k.recorded_by,'Delivery payout from shop till'".self::PAYOUT_ROWS."
-        UNION ALL SELECT b.started_at,b.opened_at,0,b.id,'Opening float',b.opening_cents,b.opened_by,'Opening cash counted'
-            FROM delivery_cashbook_start b WHERE b.opened_at IS NOT NULL
-        UNION ALL SELECT IF(l.reversal_of IS NULL,x.paid_at,x.reversed_at),IF(l.reversal_of IS NULL,COALESCE(d.recorded_at,x.paid_at),x.reversed_at),2,l.id,x.category,-l.amount_cents,l.employee_id,
+        UNION ALL SELECT COALESCE(s.effective_at,b.started_at),b.opened_at,0,b.id,'Opening float',b.opening_cents,b.opened_by,COALESCE(s.note,'Opening cash counted')
+            FROM delivery_cashbook_start b LEFT JOIN delivery_cashbook_entry_state s ON s.entry_kind='opening' AND s.entry_id=b.id
+            WHERE b.opened_at IS NOT NULL AND COALESCE(s.trashed,0)=0
+        UNION ALL SELECT IF(l.reversal_of IS NULL,x.paid_at,x.reversed_at),IF(l.reversal_of IS NULL,COALESCE(d.recorded_at,x.paid_at),x.reversed_at),2,l.id,x.category,IF(d.expense_id IS NOT NULL AND l.reversal_of IS NULL,-x.amount_cents,-l.amount_cents),l.employee_id,
             CASE WHEN l.reversal_of IS NULL THEN x.description ELSE CONCAT('Reversal: ',COALESCE(l.reason,x.description)) END
             FROM delivery_ledger l JOIN delivery_expenses x ON x.id=l.expense_id
             LEFT JOIN delivery_cashbook_expense_log d ON d.expense_id=x.id
+            LEFT JOIN delivery_cashbook_entry_state s ON s.entry_kind='expense' AND s.entry_id=x.id
             JOIN delivery_cashbook_start b ON b.id=1 AND x.paid_at>=b.started_at
-            WHERE l.account='expense_paid'";
+            WHERE l.account='expense_paid' AND COALESCE(s.trashed,0)=0 AND l.event_key NOT LIKE 'cashbook-adjust:%'";
 
     public function sheet(string $from,string $to,int $pendingPage,int $historyPage):array
     {
@@ -101,12 +104,12 @@ final class Cashbook
             $balance=$this->rows("SELECT COALESCE(SUM(IF(kind<>0 AND stamp<?,amount,0)),0) opening,
                 COALESCE(SUM(IF(kind<>0 AND stamp>=? AND stamp<? AND amount>0,amount,0)),0) cash_in,
                 COALESCE(SUM(IF(stamp>=? AND stamp<? AND amount<0,-amount,0)),0) cash_out
-                FROM ($movements) m",[$start,$start,$end,$start,$end])[0];
-            if($book['started_at']<$end && $book['opening_cents']!==null){
-                $balance['opening']+=(int)$book['opening_cents'];
-            }
+                ,COALESCE(SUM(IF(kind=0 AND stamp<?,amount,0)),0) float_total,
+                COALESCE(SUM(IF(stamp<?,amount,0)),0) prior
+                FROM ($movements) m",[$start,$start,$end,$start,$end,$end,$start])[0];
+            $balance['opening']+=(int)$balance['float_total'];
             $history=$this->rows("SELECT m.*,e.full_name,
-                SUM(IF(kind=0,0,amount)) OVER(ORDER BY stamp,kind,m.id ROWS UNBOUNDED PRECEDING) period_balance
+                SUM(amount) OVER(ORDER BY stamp,kind,m.id ROWS UNBOUNDED PRECEDING) period_balance
                 FROM ($movements) m LEFT JOIN ops_employees e ON e.id=m.employee_id
                 WHERE stamp>=? AND stamp<? ORDER BY stamp DESC,kind DESC,m.id DESC LIMIT 51 OFFSET $h",[$start,$end]);
             $delivered=(int)$this->rows("SELECT COUNT(*) n FROM delivery_jobs WHERE status IN ('delivered','awaiting_reconciliation','completed')
