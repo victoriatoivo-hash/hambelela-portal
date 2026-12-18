@@ -2,6 +2,8 @@
 function readQuote(raw){
  const q=unpack(raw)
  const p=q.recorded
+ p.alipay=raw.alipay||null
+ if(!p.alipay)p.combined=true
  if(!Number.isFinite(p.goods))p.goods=q.service==='goods'?cents(raw.total-raw.shippingTotal):0
  if(!Number.isFinite(p.goods))p.goods=0
  if(raw.totalWeight>0)p.kg=p.weight=+raw.totalWeight
@@ -73,7 +75,7 @@ function editRecordedInvoice(o){
  const only=i.service_type==='delivery_only'||(!i.service_type&&!i.products_cents)
  const priced=!only&&i.items.every(x=>Number.isInteger(x.amount_cents))
  const fixed=o.existing||o.parcels.length>0
- const fees=known?num('China to South Africa (N$)','china',decimal(i.freight_china_sa_cents))+num('South Africa to Namibia (N$)','nam',decimal(i.freight_sa_nam_cents))+sel('Payment fees','fee',i.alipay_mode,[['freight','3% freight'],...(only?[]:[['both','3% freight + 2% goods']])]):'<p class="full">This invoice has no separate payment fee. To revise its charges, enter both freight amounts before fees.</p>'+num('China to South Africa (N$)','china','')+num('South Africa to Namibia (N$)','nam','')
+ const fees=known?num('China to South Africa (N$)','china',decimal(i.freight_china_sa_cents))+num('South Africa to Namibia (N$)','nam',decimal(i.freight_sa_nam_cents))+alipayField(i.alipay_mode,only):'<p class="full">This invoice has no separate payment fee. To revise its charges, enter both freight amounts before fees.</p>'+num('China to South Africa (N$)','china','')+num('South Africa to Namibia (N$)','nam','')
  const rows=i.items.map((x,k)=>'<div class="fields formbox">'+field('Item','item'+k,x.name,'text',fixed?'readonly':'required','full')+field('Quantity','qty'+k,x.quantity,'number',fixed?'readonly':'required min="1" step="1"')+(priced?num('Line total (N$)','amount'+k,decimal(x.amount_cents)):'')+'</div>').join('')
  const f=form('Edit invoice '+inv(o),`
  <div class="note honey">This invoice has no matching calculator breakdown. Its saved total is ${money(i.total_cents)}.</div>
@@ -91,8 +93,8 @@ function editRecordedInvoice(o){
  function calculate(v){
   const lines=i.items.map((x,k)=>({name:v['item'+k],quantity:+v['qty'+k],...(priced?{amount:v['amount'+k]}:{})}))
   const goods=priced?sum(lines,x=>cents(x.amount)):cents(v.products||0),cn=cents(v.china),na=cents(v.nam),admin=cents(v.admin)
-  const fee=Math.round(cn*.03)+(v.fee==='both'?Math.round(goods*.02):0)
-  return {lines,p:{weight:+v.weight,goods,cn,na,admin,fee,total:goods+cn+na+fee+admin}}
+  const alipay=alipayFees(v.fee||'freight',goods,cn),fee=alipay.cents
+  return {lines,p:{weight:+v.weight,goods,cn,na,admin,alipay,fee,total:goods+cn+na+fee+admin}}
  }
  f.oninput=()=>{
   const v=Object.fromEntries(new FormData(f))

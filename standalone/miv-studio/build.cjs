@@ -16,7 +16,7 @@ const live=read('live.js').replace('/*PLANNER_CONVERTERS*/',()=>converters)
 const app=read('app.js')
 const writer=bundle['standalone/miv/assets/js/miv-shipping.js']
 // Keep issued PDFs consistent with the documents customers received before Studio.
-const pdf='const defaultTerms='+JSON.stringify(writer.match(/disclaimer:'([^']+)'/)[1])+';\n'+part(writer,'function feeLines','function restrictAlipay')+
+const pdf='const defaultTerms='+JSON.stringify(writer.match(/disclaimer:'([^']+)'/)[1])+';\n'+part(writer,'function alipayFees','function restrictAlipay')+
  part(writer,'function invoiceService','function invoiceLine')+
  part(writer,'function invoiceBankLines','let billingOriginal')+
  part(writer,'const invoiceGradient=',"$('#newInvoice').onclick")+

@@ -39,7 +39,7 @@ async function loadAccount(){
   const t=state.invoices[i.id]||{}, saved=extra.orders?.[i.id]
   o.invoice=invoiceDoc(i,o.q)
   o.invoice.compatible=!!o.invoice.compatible
-  o.invoice.recorded={singleLeg:i.freight_sa_nam_cents==null,weight:+i.weight,kg:+i.weight,goods:i.products_cents,cn:i.freight_china_sa_cents??i.freight_cents,na:i.freight_sa_nam_cents??0,fee:i.alipay_cents||0,admin:i.admin_cents,total:i.total_cents}
+  o.invoice.recorded={singleLeg:i.freight_sa_nam_cents==null,weight:+i.weight,kg:+i.weight,goods:i.products_cents,cn:i.freight_china_sa_cents??i.freight_cents,na:i.freight_sa_nam_cents??0,alipay:{mode:i.alipay_mode,goods:i.alipay_goods_cents,freight:i.alipay_freight_cents},fee:i.alipay_cents||0,admin:i.admin_cents,total:i.total_cents}
   o.original=i;o.issued=i.issued_on+'T00:00';o.number=i.number;o.nativePaid=t.paid||0
   o.routes=t.routes||[]
   o.receiving=t.receiving

@@ -112,7 +112,7 @@ function orderProducts(o){
 }
 function orderCharges(o){
  const p=price(doc(o)),row=o.savedOrder
- const charges=o.invoice?invoiceCharges(o.original):[['Goods',p.goods],['Shipping and fees',p.total-p.goods]]
+ const charges=o.invoice?invoiceCharges(o.original):quoteCharges(p)
  const rows=charges.map(([label,value])=>[e(label),money(value)])
  if(row?.payment_plan==='split'&&p.goods===cents(row.products_total)&&p.total===cents(row.total_amount)&&paid(o)===sum(row.payments,v=>cents(v.amount))){
   const paidFor=type=>sum(row.payments.filter(v=>v.component===type),v=>cents(v.amount))

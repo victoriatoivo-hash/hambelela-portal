@@ -15,7 +15,8 @@ function price(q){
  }
  const cents=n=>Math.round((n+Number.EPSILON)*100), goods=q.service==='delivery'?0:cents(goodsCny*q.rates.fx);
  const cn=cents(freightCny*q.rates.fx), na=cents(kg*q.rates.nam);
- const freightFee=Math.round(cn*.03), goodsFee=q.rates.fee==='both'?Math.round(goods*.02):0;
+ const goodsRate=q.rates.fee==='both_3'?3:q.rates.fee==='both'?2:0;
+ const freightFee=Math.floor((cn*3+50)/100), goodsFee=Math.floor((goods*goodsRate+50)/100);
  const admin=Math.round((cn+na+freightFee)*q.rates.admin/100);
  return {kg,goods,cn,na,fee:freightFee+goodsFee,admin,total:goods+cn+na+freightFee+goodsFee+admin};
 }
@@ -51,7 +52,7 @@ function unpack(q){
 function pack(d,id,reference,old={}){
  const p=price(d),r=d.rates;
  const items=d.items.map(i=>({name:i.name,quantity:i.qty,weight:i.weight,weightType:i.weightType==='unit'?'unit':'total',totalWeight:i.weight*(i.weightType==='unit'?i.qty:1),cargo:i.cargo,source:i.source||old.items?.find(v=>v.name===i.name)?.source||'Manually Entered',price:i.price,priceType:i.priceType==='unit'?'unit':'total',totalItemCny:i.price*(i.priceType==='unit'?i.qty:1)}));
- const fg=Math.round(p.cn*.03);
+ const fg=p.alipay?.freight??Math.floor((p.cn*3+50)/100);
  return {...old,id,reference,customer:d.name,phone:d.phone,quoteType:d.service==='delivery'?'delivery_only':'goods_delivery',status:old.status||'Draft',createdAt:old.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString(),rateSnapshot:{normalRate:r.normal,batteryRate:r.battery,fxRate:r.fx,namRate:r.nam,adminRate:r.admin,paymentRate:3},items,totalWeight:p.kg,itemsNad:p.goods/100,shippingTotal:(p.total-p.goods)/100,admin:p.admin/100,total:p.total/100,alipay:{mode:r.fee,goods:p.fee-fg,freight:fg,cents:p.fee,china_cents:p.cn,nam_cents:p.na},validDays:old.validDays??accountSettings.validDays??3,disclaimer:old.disclaimer??accountSettings.disclaimer};
 }
 function invoiceDoc(i,source){
@@ -184,7 +185,7 @@ function edit(target){
  const stableRef=target==='new'?freshRef():j.reference;
  const requestId=crypto.randomUUID();
  const d=copy(target==='new'?blankQuote():target==='invoice'?j.invoice.doc:j.quote);
- openForm(target==='new'?'Add a quote':target==='invoice'?'Edit invoice '+inv(j):'Edit quote '+ref(j),'<form id="editor"><div class="grid">'+field('Customer name','customer',d.name,'text','required maxlength="100"')+field('Contact number','phone',d.phone,'tel','maxlength="50"')+'</div>'+servicePicker(d.service)+'<fieldset class="item-set"><legend>Items</legend><div class="item-tools"><span id="itemCount"></span><button type="button" id="addItem">Add an item</button></div><div id="items">'+d.items.map(itemRow).join('')+'</div></fieldset><details id="rates"><summary>Exchange rate, freight & fees</summary><div class="grid">'+numberField('NAD per CNY','fx',d.rates.fx,.0001,.0001)+numberField('Standard CNY/kg','normal',d.rates.normal)+numberField('Battery CNY/kg','battery',d.rates.battery)+numberField('SA to Namibia N$/kg','nam',d.rates.nam)+numberField('Handling (%)','admin',d.rates.admin)+select('Alipay fee base','fee',d.rates.fee,[['freight','China freight (3%)'],['both','Freight (3%) + goods (2%)']])+'</div></details><div class="calc" id="calc"></div>'+(j?.invoice&&target!=='new'?'<p class="muted foot">'+(target==='quote'?'This saves a quote revision. The issued invoice keeps its own revision.':'This saves a revised invoice under the same number and recalculates the balance against recorded payments.')+'</p>':'')+'<p class="error" id="error" role="alert"></p><div class="actions"><button class="primary">'+(target==='new'?'Save quote':'Save changes')+'</button></div></form>');
+ openForm(target==='new'?'Add a quote':target==='invoice'?'Edit invoice '+inv(j):'Edit quote '+ref(j),'<form id="editor"><div class="grid">'+field('Customer name','customer',d.name,'text','required maxlength="100"')+field('Contact number','phone',d.phone,'tel','maxlength="50"')+'</div>'+servicePicker(d.service)+'<fieldset class="item-set"><legend>Items</legend><div class="item-tools"><span id="itemCount"></span><button type="button" id="addItem">Add an item</button></div><div id="items">'+d.items.map(itemRow).join('')+'</div></fieldset><details id="rates"><summary>Exchange rate, freight & fees</summary><div class="grid">'+numberField('NAD per CNY','fx',d.rates.fx,.0001,.0001)+numberField('Standard CNY/kg','normal',d.rates.normal)+numberField('Battery CNY/kg','battery',d.rates.battery)+numberField('SA to Namibia N$/kg','nam',d.rates.nam)+numberField('Handling (%)','admin',d.rates.admin)+select('Alipay fee base','fee',d.rates.fee,[['freight','China freight (3%)'],['both_3','Freight (3%) + goods (3%)'],['both','Freight (3%) + goods (2%)']])+'</div></details><div class="calc" id="calc"></div>'+(j?.invoice&&target!=='new'?'<p class="muted foot">'+(target==='quote'?'This saves a quote revision. The issued invoice keeps its own revision.':'This saves a revised invoice under the same number and recalculates the balance against recorded payments.')+'</p>':'')+'<p class="error" id="error" role="alert"></p><div class="actions"><button class="primary">'+(target==='new'?'Save quote':'Save changes')+'</button></div></form>');
  const form=$('#editor');
  let goodsFee=form.elements.fee.value;
  function refresh(){

@@ -30,8 +30,9 @@ function price(q){
   weight+=w;goodsCny+=i.price*(i.priceType==='unit'?i.qty:1);freightCny+=w*q.rates[i.cargo]
  }
  const r=q.rates,goods=q.service==='delivery'?0:cents(goodsCny*r.fx),cn=cents(freightCny*r.fx),na=cents(weight*r.nam)
- const freightFee=Math.round(cn*.03),fee=freightFee+(r.fee==='both'?Math.round(goods*.02):0),admin=Math.round((cn+na+freightFee)*r.admin/100)
- return {kg:weight,weight,goods,cn,na,fee,admin,total:goods+cn+na+fee+admin}
+ const alipay=alipayFees(q.service==='delivery'?'freight':r.fee,goods,cn)
+ const fee=alipay.cents,admin=Math.round((cn+na+alipay.freight)*r.admin/100)
+ return {kg:weight,weight,goods,cn,na,alipay,fee,admin,total:goods+cn+na+fee+admin}
 }
 const unit=(name='',qty=1,weight='',price='',cargo='normal')=>({name,qty,weight,price,cargo,weightType:'unit',priceType:'unit'})
 const ref=o=>e(o.reference||''), inv=o=>e(o.number||''), service=q=>q.service==='goods'?'Goods + Delivery':'Delivery Only'
@@ -193,8 +194,19 @@ const match=o=>[billingPhone(o),o.savedOrder?.customer_name,o.supplier,contact(o
 function orders(){
  return `${orderStrip()}<div class="between wrap">${tab([['all','All orders'],['quotes','Quotes'],['invoices','Invoices'],['payment','Awaiting payment'],['paid','Paid'],['done','Completed'],...(['buy','active','open'].includes(key)?[[key,key==='buy'?'To purchase':key==='open'?'Open quotes':'Active']]:[])],key||'all','orders/')}${search('Name, order or item')}</div><section class="card list" id="results">${orderList()}</section>`
 }
-const amountRows=q=>{const p=price(q);if(p.combined)return details([['Goods',money(p.goods)],['Shipping and fees',money(p.shipping)],['Total · '+kg(p.weight),money(p.total),'total']])
- return details([['Goods',money(p.goods)],...(p.singleLeg?[['China to Namibia',money(p.cn)]]:[['China to South Africa',money(p.cn)],['South Africa to Namibia',money(p.na)]]),['Payment fees',money(p.fee)],['Administration',money(p.admin)],['Total · '+kg(p.weight),money(p.total),'total']])}
+// Use the same fee rows as the quote PDF and issued invoice. Older combined
+// shipping totals have no trustworthy separate fee and must stay as recorded.
+function quoteCharges(p){
+ if(p.combined)return [['Goods',p.goods],['Shipping and fees',p.total-p.goods]]
+ const legs=p.singleLeg?[['China to Namibia',p.cn]]:[['China to South Africa',p.cn],['South Africa to Namibia',p.na]]
+ let charges=feeLines(p.alipay)
+ if(sum(charges,row=>row[1])!==p.fee)charges=p.fee?[['Alipay fee',p.fee]]:[]
+ return [['Goods',p.goods],...legs,...charges,['Administration',p.admin]]
+}
+function amountRows(q){
+ const p=price(q)
+ return details([...quoteCharges(p).map(([name,value])=>[name,money(value)]),['Total · '+kg(p.weight),money(p.total),'total']])
+}
 const itemRows=q=>q.items.map(i=>`<div class="line">${ico('Package','honey')}<div class="grow"><b>${e(i.name)}</b><small>${i.qty} ${i.qty===1?'unit':'units'} · ${i.weight?kg(i.weight*(i.weightType==='line'?1:i.qty)):'Weight on invoice'}${i.cargo?' · '+(i.cargo==='normal'?'Standard':'Battery'):''}</small></div>${q.service==='goods'&&i.price!=null?'<b>¥ '+(i.price*(i.priceType==='line'?1:i.qty)).toFixed(2)+'</b>':''}</div>`).join('')
 function activityHistory(o){
  const list=[...(o.raw?[{at:o.created,text:'Quote created'}]:[]),...o.log,...o.payments.map(x=>({at:x.at,text:'Payment · '+money(x.amt)+' · '+x.method}))]
@@ -248,7 +260,12 @@ function form(title,body,text,fn,wide=false,extra=''){
  }
  return f
 }
-const rateFields=r=>`<div class="fields">${num('N$ per CNY','fx',r.fx,.0001,.0001)}${num('Standard · CNY/kg','normal',r.normal)}${num('Battery · CNY/kg','battery',r.battery)}${num('SA to Namibia · N$/kg','nam',r.nam)}${num('Admin fee (%)','admin',r.admin)}${sel('Payment fees','fee',r.fee,[['freight','3% freight'],['both','3% freight + 2% goods']])}</div>`
+function alipayField(mode,delivery=false){
+ const choices=[['freight','3% China freight']]
+ if(!delivery)choices.push(['both_3','3% goods + 3% China freight'],['both','2% goods + 3% China freight'])
+ return sel('Alipay payment fee','fee',mode,choices)
+}
+const rateFields=r=>`<div class="fields">${num('N$ per CNY','fx',r.fx,.0001,.0001)}${num('Standard · CNY/kg','normal',r.normal)}${num('Battery · CNY/kg','battery',r.battery)}${num('SA to Namibia · N$/kg','nam',r.nam)}${num('Admin fee (%)','admin',r.admin)}${alipayField(r.fee)}</div>`
 const readRates=v=>({fx:+v.fx,normal:+v.normal,battery:+v.battery,nam:+v.nam,admin:+v.admin,fee:v.fee})
 function editor(o=null,fromCalc=null){
  if(o?.invoice&&!o.invoice.compatible)return editRecordedInvoice(o)

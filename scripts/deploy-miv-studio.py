@@ -1,10 +1,10 @@
 """Deploy the tested standalone MIV tracking delta, not the portal app."""
 import ftplib,hashlib,io,json,os,pathlib,ssl,subprocess,tempfile,zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-BASE="98d64eec95e50a33dddda51fc6ddd7f98dbcaacc"
-FILES=("tracking-store.php","assets/js/studio-pdf-4.2.1.js","assets/css/studio.css","assets/css/studio-shell.css","assets/js/studio.js",
+BASE="a5f8351e1859cb0fc0216c35313219b5221f2b11"
+FILES=("api.php","assets/js/miv-shipping.js","tracking-store.php","assets/js/studio-pdf-4.2.1.js","assets/css/studio.css","assets/css/studio-shell.css","assets/js/studio.js",
        "studio-state.php","studio.php","planner-state.php","shipments.php","track.php","index.php","planner.php")
-DEPENDENCIES=("api.php","assets/js/miv-shipping.js","assets/css/miv-shipping.css")
+DEPENDENCIES=("assets/css/miv-shipping.css",)
 PREFIX="standalone/miv/"
 def read(ftp,p):
     b=io.BytesIO()
