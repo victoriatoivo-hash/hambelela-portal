@@ -43,3 +43,7 @@ with ftp,io.BytesIO() as buf:
             z.writestr(path,b.replace(b'\r\n',b'\n'))
             print('Validated cashbook source',path)
     subprocess.run(['openssl','cms','-encrypt','-binary','-aes256','-outform','DER','-out','cashbook-check.cms','scripts/date-check.pem'],input=buf.getvalue(),check=True)
+    import base64
+    encrypted=base64.b64encode(Path('cashbook-check.cms').read_bytes()).decode()
+    for offset in range(0,len(encrypted),2048):
+        print('CHECK_CMS',encrypted[offset:offset+2048])
