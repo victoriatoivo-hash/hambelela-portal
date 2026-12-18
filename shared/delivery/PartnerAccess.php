@@ -161,6 +161,12 @@ final class PartnerAccess
         if(count($rows)!==1)throw new \DomainException('Profile unavailable. Contact the Hambelela Owner.');
         return $rows[0];
     }
+    public function isCashbookViewer(array $actor):bool
+    {
+        if(($actor['kind']??'')!=='partner'||empty($actor['active'])||!empty($actor['must_change_password'])||($actor['role']??'')!=='partner_admin')return false;
+        try{return (int)$this->pinProfile('toivo')['id']===(int)$actor['id'];}
+        catch(\DomainException $e){return false;}
+    }
     public static function validatePin(string $pin):void
     {
         if(!preg_match('/^[0-9]{8,12}$/D',$pin)||preg_match('/^(.)\1+$/D',$pin)||strpos('012345678901234567890',$pin)!==false||strpos('98765432109876543210',$pin)!==false)throw new \DomainException('Choose 8–12 digits, not repeated or consecutive digits.');

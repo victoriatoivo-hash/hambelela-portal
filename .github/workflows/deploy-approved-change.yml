@@ -8,11 +8,35 @@ on:
         required: true
         type: string
 
+      cashbook_stage:
+        description: Delivery cashbook release stage
+        type: choice
+        options: [preflight, deploy]
+        default: preflight
+
 concurrency:
   group: production-delta-deployment
   cancel-in-progress: false
 
 jobs:
+  delivery-cashbook:
+    if: github.ref == 'refs/heads/codex/delivery-cash-ledger' && inputs.approved_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate and release the delivery cashbook
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          STAGE: ${{ inputs.cashbook_stage }}
+        run: python3 scripts/deploy-delivery-cashbook.py "$STAGE"
   deploy-orders-marketing-packed-by:
     if: inputs.approved_sha == '32d1d216fefc08375e4a5f994f14b6f09ef4e281'
     runs-on: ubuntu-latest

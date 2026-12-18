@@ -857,6 +857,12 @@ include BASE_PATH . '/shared/ess-sidebar.php';
             <p class="ledger-subtitle">Daily cash in, cash out, net movement, and closing balance.</p>
         </div>
         <div class="ledger-top-actions bookkeeping-header-actions" data-portal-header-status-target>
+            <?php if (in_array($bookkeepingRoleKey, ['owner_admin', 'front_desk_admin', 'front_desk_admin_employee'], true) && is_file(BASE_PATH.'/shared/delivery/ReleaseFlags.php')): ?>
+                <?php require_once BASE_PATH.'/shared/delivery/ReleaseFlags.php'; ?>
+                <?php if (defined('DELIVERY_ENABLED') && DELIVERY_ENABLED): ?>
+                    <a class="bookkeeping-cash-tools-button" href="<?= htmlspecialchars(BASE_URL, ENT_QUOTES) ?>/apps/delivery/cashbook.php"><i data-lucide="truck" aria-hidden="true"></i><span>Delivery cashbook</span></a>
+                <?php endif; ?>
+            <?php endif; ?>
             <?php if ($ready && $canOperateBookkeeping): ?>
                 <button class="bookkeeping-cash-tools-button" type="button" id="bkDrawerBtn" data-bookkeeping-action="cash-tools" aria-controls="bkDrawer" aria-expanded="false" onclick="openDrawer()"><i data-lucide="calculator"></i><span>Cash Tools</span></button>
             <?php endif; ?>
