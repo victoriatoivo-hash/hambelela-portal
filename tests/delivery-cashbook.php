@@ -101,6 +101,26 @@ try{
     $historic=$r->sheet('2026-12-01','2026-12-01',1,1)['history'];
     ok((bool)array_filter($historic,static function($m){return $m['stamp']==='2026-12-01 10:00:00' && $m['amount']==-500;}),'backdated petrol belongs to the correct statement date');
     denied(function(){Cashbook::effectiveTime('2026-11-30T23:59');},'expense dates before 1 December are rejected');
+    $previous=$r->sheet('2026-12-02','2026-12-02',1,1)['balance'];
+    $following=$r->sheet('2026-12-03','2026-12-03',1,1)['balance'];
+    $out=['date'=>'2026-12-02','time'=>'','category'=>'Fuel','amount'=>'12.34','description'=>'Late entry','paid'=>true];
+    $key=uuid();
+    $saved=$w->expense($front,$key,$out,true);
+    ok($saved===$w->expense($front,$key,$out,true),'date-only submission retries cannot double-charge the fund');
+    $paidDay=$r->sheet('2026-12-02','2026-12-02',1,1);
+    $rows=array_values(array_filter($paidDay['history'],static fn($m)=>$m['description']==='Late entry'));
+    ok(count($rows)===1 && $rows[0]['stamp']==='2026-12-01 22:00:00' && $rows[0]['logged_at']>$rows[0]['stamp']
+        && $rows[0]['full_name']==='Front','date-only expense uses the selected Namibia date and preserves actual capture time and recorder');
+    ok((int)$paidDay['balance']['cash_out']===(int)$previous['cash_out']+1234
+        && (int)$r->sheet('2026-12-03','2026-12-03',1,1)['balance']['opening']===(int)$following['opening']-1234,
+        'backdated entry updates the correct day and next opening exactly once');
+    $timed=$w->expense($front,uuid(),array_replace($out,['time'=>'00:25']),true);
+    ok($db->query('SELECT paid_at FROM delivery_expenses WHERE id='.(int)$timed['id'])->fetchColumn()==='2026-12-01 22:25:00',
+        'optional local time is preserved across the UTC date boundary');
+    foreach([['date'=>'2026-11-30'],['date'=>''],['date'=>'2026-12-32'],['date'=>$tomorrow],['time'=>'25:30'],['effective_time'=>'2026-12-03T06:00']] as $bad){
+        denied(fn()=>$w->expense($front,uuid(),array_replace($out,$bad),true),'invalid, future or inconsistent payment date rejected');
+    }
+    denied(fn()=>$w->expense($driver,uuid(),$out,true),'date-only entries still require front desk access');
     $access=new PartnerAccess($db);$access->install();
     $db->exec("
         INSERT INTO delivery_partner_access(user_id,role_key) VALUES(1,'partner_admin'),(2,'partner_admin')");

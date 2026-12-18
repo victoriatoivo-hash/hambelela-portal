@@ -35,6 +35,9 @@ $to=(string)($_GET['to']??$today->format('Y-m-d'));
 $pp=max(1,(int)($_GET['pending_page']??1));
 $hp=max(1,(int)($_GET['history_page']??1));
 $error='';
+$entryDay=null;
+$todayDate=$today->format('Y-m-d');
+$expenseForm=($_POST['action']??'')==='expense';
 if($_SERVER['REQUEST_METHOD']==='POST'){
     if($partner){http_response_code(403);exit('Read-only account.');}
     try{
@@ -42,18 +45,30 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
         $service=new AccountingService(db());
         $uuid=(string)($_POST['uuid']??'');
         switch($_POST['action']??''){
-            case 'confirm_delivery':$service->receiveFee($actor,$uuid,$_POST);break;
+            case 'confirm_delivery':
+                $service->receiveFee($actor,$uuid,$_POST);
+                $entryDay=(string)$_POST['received_date'];
+                break;
             case 'opening':$service->openingCash($actor,$uuid,(string)($_POST['amount']??''));break;
-            case 'expense':$service->expense($actor,$uuid,[
-                'effective_time'=>$_POST['effective_time']??'','date'=>!empty($_POST['effective_time'])?substr((string)$_POST['effective_time'],0,10):$today->format('Y-m-d'),'category'=>$_POST['category']??'','amount'=>$_POST['amount']??'',
-                'description'=>$_POST['description']??'','paid'=>true],true);break;
+            case 'expense':
+                $legacyTime=(string)($_POST['effective_time']??'');
+                $entryDay=(string)($_POST['date']??'');
+                if(!isset($_POST['date']) && isset($_POST['effective_time'])){
+                    $entryDay=$legacyTime!==''?substr($legacyTime,0,10):$todayDate;
+                }
+                $service->expense($actor,$uuid,[
+                    'date'=>$entryDay,'time'=>$_POST['time']??'','effective_time'=>$legacyTime,
+                    'category'=>$_POST['category']??'','amount'=>$_POST['amount']??'',
+                    'description'=>$_POST['description']??'','paid'=>true],true);
+                break;
             default:throw new DomainException('Unknown cashbook entry.');
         }
-        $_SESSION['cashbook_saved']=true;
+        $_SESSION['cashbook_saved']=$entryDay??true;
+        if($entryDay!==null && ($entryDay<$from || $entryDay>$to))$from=$to=$entryDay;
         header('Location: cashbook.php?'.http_build_query(['from'=>$from,'to'=>$to]),true,303);exit;
     }catch(DomainException $e){$error=$e->getMessage();}
 }
-$saved=!$partner&&!empty($_SESSION['cashbook_saved']);
+$saved=$partner?null:($_SESSION['cashbook_saved']??null);
 unset($_SESSION['cashbook_saved']);
 try{$sheet=$reader->sheet($from,$to,$pp,$hp);}
 catch(DomainException $e){http_response_code(400);exit(htmlspecialchars($e->getMessage(),ENT_QUOTES,'UTF-8'));}
@@ -84,9 +99,11 @@ $icon=static function(string $name):string {
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Delivery cashbook · Hambelela</title></head>
 <body data-delivery-cashbook<?=$partner?' class="ess-dashboard cashbook-partner"':''?>><main class="delivery-main"><div class="ess-bookkeeping-page delivery-cashbook">
 <header class="ledger-top"><div class="book-heading-group"><div class="book-title-row"><span class="book-page-icon"><?=$icon('book')?></span><h1>Delivery cashbook</h1></div><p class="ledger-subtitle">Delivery fees received, driver expenses and cash on hand.</p></div><a class="cashbook-link" href="<?=$partner?'workspace.php':'../operations/bookkeeping.php'?>"><?=$partner?'Delivery workspace':'Back to Bookkeeping'?></a></header>
-<?php if($saved):?><p role="status">Cashbook entry recorded.</p><?php endif;?>
+<?php if($saved):?><p role="status">Cashbook entry recorded.<?php if(is_string($saved)):?>
+    <a class="cashbook-link" href="?from=<?=$h($saved)?>&amp;to=<?=$h($saved)?>#entries">View <?=(new DateTimeImmutable($saved))->format('d M Y')?></a>
+<?php endif;?></p><?php endif;?>
 <?php if($error!==''):?><p role="alert" class="form-error"><?=$h($error)?></p><?php endif;?>
-<div data-cashbook-sheet data-revision="<?=$h(hash('sha256',serialize($sheet)))?>">
+<div data-cashbook-sheet data-revision="<?=$h(hash('sha256',serialize([$sheet,$todayDate])))?>">
 <section class="stat-grid" aria-label="Cash statement">
 <?php foreach([
     ['Cash in',$money($b['cash_in']),'down','Money received in period'],
@@ -105,8 +122,27 @@ $icon=static function(string $name):string {
 <?php if(!$partner):?><td><details><summary>Confirm receipt</summary><form method="post"><?php $fields('confirm_delivery');?><input type="hidden" name="delivery_id" value="<?=(int)$j['id']?>"><input type="hidden" name="remaining" value="<?=(int)$remaining?>"><label class="bk-field">Date received<input type="date" name="received_date" min="<?=Cashbook::CONFIRM_FROM?>" max="<?=$today->format('Y-m-d')?>" value="<?=$today->format('Y-m-d')?>" required></label><label class="bk-field">Note (optional)<input name="note" maxlength="500"></label><button class="bk-side-button">Confirm money received</button></form></details></td><?php endif;?></tr><?php endforeach;?></tbody></table></div><?php endif;?>
 <?php if($pp>1):?><a href="<?=$pageLink($pp-1,$hp)?>#pending">Previous deliveries</a><?php endif;?> <?php if(count($sheet['fees'])>50):?><a href="<?=$pageLink($pp+1,$hp)?>#pending">Next deliveries</a><?php endif;?></section>
 <section class="day-group" id="entries"><header class="cashbook-section"><h2 class="day-name">Cash entries</h2><span class="day-count">Namibia time</span></header>
-<?php if(!$partner):?><details><summary>Record money out</summary><form method="post" class="cashbook-tools"><?php $fields('expense');?><label class="bk-field">Category<select name="category"><option value="Fuel">Petrol / fuel</option><option>Airtime / Data</option><option>Bike Maintenance</option><option>Repair</option><option>Parking</option><option>Other</option></select></label><label class="bk-field">Amount paid (N$)<input name="amount" type="number" required min=".01" step=".01"></label><label class="bk-field">Paid at (Namibia time, blank for now)<input type="datetime-local" min="2026-12-01T00:00" name="effective_time"></label><label class="bk-field">What was it for?<input name="description" required maxlength="2000"></label><button class="bk-side-button">Record money out</button></form></details><?php endif;?>
-<?php if(!$sheet['history']):?><p class="cashbook-empty">No movements in this period.</p><?php else:?><div class="ledger-board"><table><thead><tr class="ledger-header"><th>Time (Namibia)</th><th>Order / category</th><th>Entry</th><th>Recorded by</th><th>Money in</th><th>Money out</th><th>Running balance</th></tr></thead><tbody>
-<?php foreach(array_slice($sheet['history'],0,50) as $m):?><tr><td><?=$h($time($m['stamp']))?><?php if($m['logged_at']!==$m['stamp']):?><small>Recorded <?=$h($time($m['logged_at']))?></small><?php endif;?></td><td><?=$h(in_array((int)$m['kind'],[1,3],true)?$orderLabel($m['reference']):$m['reference'])?></td><td><?=$h(((int)$m['kind']===1?'Delivery fee received ':'').$m['description'].((int)$m['kind']===0?' · '.$money($m['amount']):''))?></td><td><?=$h($m['full_name'])?></td><td><?=(int)$m['kind']!==0 && $m['amount']>0?$money($m['amount']):'—'?></td><td><?=$m['amount']<0?$money(-$m['amount']):'—'?></td><td><?=$money($b['opening']+$m['period_balance'])?></td></tr><?php endforeach;?></tbody></table></div><?php endif;?>
+<?php if(!$partner):
+    $draft=$expenseForm?$_POST:[];
+    $categories=['Fuel'=>'Petrol / fuel','Airtime / Data'=>'Airtime / Data','Bike Maintenance'=>'Bike Maintenance','Repair'=>'Repair','Parking'=>'Parking','Other'=>'Other'];
+?>
+<details<?=$expenseForm?' open':''?>><summary>Record money out</summary>
+<form method="post" class="cashbook-tools cashbook-payment"><?php $fields('expense');?>
+    <label class="bk-field">Date paid<input type="date" name="date" required min="<?=Cashbook::FIRST_DAY?>" max="<?=$todayDate?>" value="<?=$h($draft['date']??$todayDate)?>"></label>
+    <label class="bk-field">Time (optional)<input type="time" name="time" value="<?=$h($draft['time']??'')?>"></label>
+    <label class="bk-field">Category<select name="category">
+        <?php foreach($categories as $value=>$label):?><option value="<?=$h($value)?>"<?=($draft['category']??'')===$value?' selected':''?>><?=$h($label)?></option><?php endforeach;?>
+    </select></label>
+    <label class="bk-field">Amount paid (N$)<input name="amount" type="number" required min=".01" step=".01" value="<?=$h($draft['amount']??'')?>"></label>
+    <label class="bk-field">What was it for?<input name="description" required maxlength="2000" value="<?=$h($draft['description']??'')?>"></label>
+    <button class="bk-side-button">Record money out</button>
+</form></details>
+<?php endif;?>
+<?php if(!$sheet['history']):?><p class="cashbook-empty">No movements in this period.</p><?php else:?><div class="ledger-board"><table><thead><tr class="ledger-header"><th>Date (Namibia)</th><th>Order / category</th><th>Entry</th><th>Recorded by</th><th>Money in</th><th>Money out</th><th>Running balance</th></tr></thead><tbody>
+<?php foreach(array_slice($sheet['history'],0,50) as $m):?><tr><td><?php
+    $localStamp=$time($m['stamp']);
+    $dateOnly=$m['stamp']!==$m['logged_at'] && substr($localStamp,-8)==='00:00:00';
+    echo $h($dateOnly?substr($localStamp,0,11):$localStamp);
+?><?php if($m['logged_at']!==$m['stamp']):?><small>Recorded <?=$h($time($m['logged_at']))?></small><?php endif;?></td><td><?=$h(in_array((int)$m['kind'],[1,3],true)?$orderLabel($m['reference']):$m['reference'])?></td><td><?=$h(((int)$m['kind']===1?'Delivery fee received ':'').$m['description'].((int)$m['kind']===0?' · '.$money($m['amount']):''))?></td><td><?=$h($m['full_name'])?></td><td><?=(int)$m['kind']!==0 && $m['amount']>0?$money($m['amount']):'—'?></td><td><?=$m['amount']<0?$money(-$m['amount']):'—'?></td><td><?=$money($b['opening']+$m['period_balance'])?></td></tr><?php endforeach;?></tbody></table></div><?php endif;?>
 <?php if($hp>1):?><a href="<?=$pageLink($pp,$hp-1)?>#entries">Previous entries</a><?php endif;?> <?php if(count($sheet['history'])>50):?><a href="<?=$pageLink($pp,$hp+1)?>#entries">Next entries</a><?php endif;?></section>
 </div></div></main><script defer src="<?=$h(BASE_URL)?>/assets/js/delivery-cashbook.js?v=<?=filemtime(BASE_PATH.'/assets/js/delivery-cashbook.js')?>"></script></body></html>
