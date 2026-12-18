@@ -37,7 +37,7 @@ import zipfile
 if MODE!='preflight':raise RuntimeError('Only source comparison enabled')
 with ftp,io.BytesIO() as buf:
     with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
-        for path in ('apps/delivery/cashbook.php','shared/delivery/AccountingService.php','shared/delivery/Cashbook.php'):
+        for path in ('shared/delivery/CashbookCorrections.php','shared/delivery/CashbookEntryControls.php'):
             b=read(path)
             if not b.startswith(b'<?php') or len(b)>120000:raise RuntimeError('Unexpected source')
             z.writestr(path,b.replace(b'\r\n',b'\n'))
