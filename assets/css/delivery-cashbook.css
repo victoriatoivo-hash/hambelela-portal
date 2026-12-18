@@ -38,3 +38,22 @@ body[data-delivery-cashbook] #ess-main.workspace {padding-inline:clamp(10px,1vw,
     .delivery-cashbook .cashbook-link {align-self:start;}
     .delivery-cashbook .cashbook-section {gap:5px 12px;}
 }
+/* Delivery omits the portal calendar stylesheet. Anchor the bookkeeping
+   picker to the viewport coordinates supplied by the date controller. */
+body[data-delivery-cashbook] .portal-date-popup {
+    position:fixed;
+    box-sizing:border-box;
+    isolation:isolate;
+}
+body[data-delivery-cashbook] .portal-date-popup:not(.is-open) {visibility:hidden;pointer-events:none;}
+body[data-delivery-cashbook] .portal-date-popup .portal-date-nav svg {width:18px;height:18px;}
+body[data-delivery-cashbook] .portal-date-popup .portal-date-weekday {text-align:center;}
+body[data-delivery-cashbook] .portal-date-popup button:enabled,
+.delivery-cashbook .portal-date-field {cursor:pointer;}
+.delivery-cashbook .cashbook-payment :is(.portal-date-field,input,select) {width:100%;box-sizing:border-box;}
+.delivery-cashbook .cashbook-payment .bk-field {min-width:110px;}
+@media(max-width:600px) {
+    .delivery-cashbook .cashbook-payment {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+    .delivery-cashbook .cashbook-payment .bk-field:last-of-type,
+    .delivery-cashbook .cashbook-payment .bk-side-button {grid-column:1/-1;}
+}

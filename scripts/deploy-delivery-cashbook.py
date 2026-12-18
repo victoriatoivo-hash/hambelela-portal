@@ -9,7 +9,7 @@ import ssl
 import subprocess
 import sys
 
-BASE='67ca9bb267b55f38cf28a708bebd89cc818736a3'
+BASE='573423f158bbd306f6462c0d556186f8f7389292'
 FILES=('shared/delivery/AccountingService.php','assets/css/delivery-cashbook.css','apps/delivery/cashbook.php')
 MODE=sys.argv[1]
 if MODE not in ('preflight','deploy') or subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()!=os.environ['GITHUB_SHA']:

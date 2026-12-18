@@ -33,6 +33,7 @@ try{
     $db->exec("INSERT INTO delivery_ledger(event_key,delivery_id,account,amount_cents,employee_id)
         VALUES ('historical-partial',3,'fee_received',2000,1)");
     $db->exec($migration);$db->exec($migration);
+    $db->exec("CREATE TABLE delivery_cashbook_entry_state(entry_kind VARCHAR(20),entry_id BIGINT,revision INT,trashed TINYINT,effective_at DATETIME,note TEXT,updated_at DATETIME,updated_by INT,PRIMARY KEY(entry_kind,entry_id))");
     $db->exec("CREATE TABLE ops_cash_book_entries(id INT PRIMARY KEY,transaction_date DATETIME,description VARCHAR(190),cash_in DECIMAL(12,2),cash_out DECIMAL(12,2),status VARCHAR(30),archived_at DATETIME,recorded_by INT);
         INSERT INTO delivery_events(delivery_id,event_type,employee_id,metadata_json) VALUES(3,'arranged',2,JSON_OBJECT('shipping_verification',JSON_OBJECT('included_cents',0)))");
     $owner=['id'=>1,'role'=>'owner_admin','kind'=>'employee','active'=>true];
@@ -59,12 +60,12 @@ try{
     $db->exec("UPDATE delivery_jobs SET status='completed',delivered_at=UTC_TIMESTAMP(),completed_at=UTC_TIMESTAMP() WHERE id IN (1,2)");
     $s=$report();
     ok((int)$s['balance']['opening']===10000 && (int)$s['balance']['cash_in']===8200 && (int)$s['balance']['cash_out']===1200 && $s['delivered']===2 && !$s['fees'],'cash sheet and delivered count reconcile without product COD');
-    ok((int)$s['balance']['opening']+$s['history'][0]['period_balance']===17000 && count($s['history'])===($day===Cashbook::FIRST_DAY?5:4),'time-ordered statement includes opening, receipts and petrol exactly once');
+    ok((int)$s['balance']['prior']+$s['history'][0]['period_balance']===17000 && count($s['history'])===($day===Cashbook::FIRST_DAY?5:4),'time-ordered statement includes opening, receipts and petrol exactly once');
     ok((bool)array_filter($s['history'],static function($m){return $m['reference']==='INV-17'&&$m['full_name']==='Front'&&!empty($m['stamp']);}),'partner payment preserves order, recipient and timestamp');
     $expenseStamp=$db->query("SELECT paid_at FROM delivery_expenses WHERE id=".(int)$expense['id'])->fetchColumn();
     ok($s['history'][0]['stamp']===$expenseStamp,'expense time uses the same UTC clock as receipts even on a local-time database');
     $w->voidExpense($owner,uuid(),$expense['id'],'Synthetic correction');
-    ok(((int)$report()['balance']['opening']+$report()['history'][0]['period_balance'])===18200,'expense reversal restores cash and preserves history');
+    ok(((int)$report()['balance']['prior']+$report()['history'][0]['period_balance'])===18200,'expense reversal restores cash and preserves history');
     $tomorrow=(new DateTimeImmutable($day))->modify('+1 day')->format('Y-m-d');
     ok((int)$r->sheet($tomorrow,$tomorrow,1,1)['balance']['opening']===18200,'closing balance carries forward');
     $db->exec("UPDATE delivery_jobs SET fee_order_component_cents=5000 WHERE id=3");

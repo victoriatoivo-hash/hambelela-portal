@@ -96,9 +96,22 @@ final class AccountingService
         $date=self::date((string)($body['date']??''));$category=(string)($body['category']??'');$amount=DeliveryPolicy::cents((string)($body['amount']??''));$description=trim((string)($body['description']??''));$supplier=trim((string)($body['supplier']??''));$paid=!empty($body['paid']);$replace=(int)($body['replace_id']??0);$reason=trim((string)($body['reason']??''));
         if(!in_array($category,['Fuel','Airtime / Data','Bike Maintenance','Repair','Parking','Other'],true)||$amount<=0||$description===''||strlen($description)>2000||strlen($supplier)>190||($replace&&strlen($reason)<5)||strlen($reason)>500)throw new \DomainException('Check expense category, positive amount, description and correction reason.');
         if($cashbook && (!$paid || $replace))throw new \DomainException('Record an actual cash payment from the fund.');
-        $paidAt=$cashbook?Cashbook::effectiveTime((string)($body['effective_time']??'')):null;
+        $paidAt=null;
         $payload=[$date,$category,$amount,$description,$supplier,$paid,$replace,$reason];
-        if($cashbook)$payload[]=$paidAt;
+        if($cashbook){
+            // Older open forms supplied a single local date/time field.
+            $stamp=(string)($body['effective_time']??'');
+            $clock=(string)($body['time']??'');
+            if($stamp!=='' && (substr($stamp,0,10)!==$date || $clock!==''))
+                throw new \DomainException('Check the payment date and time.');
+            if($clock!=='')$stamp=$date.'T'.$clock;
+            $today=(new \DateTimeImmutable('now',new \DateTimeZone('Africa/Windhoek')))->format('Y-m-d');
+            // Sort date-only historical payments at the start of their local day.
+            // The expense log always retains the actual time of capture.
+            $paidAt=Cashbook::effectiveTime($stamp!==''?$stamp:($date===$today?'':$date.'T00:00'));
+            // A date-only retry after midnight must still match the original request.
+            $payload[]=$stamp===''?null:$paidAt;
+        }
         return $this->run($actor,$cashbook?'delivery_cashbook_manage':'delivery_accounting_expenses_manage',$uuid,'expense_saved',$payload,function()use($actor,$date,$category,$amount,$description,$supplier,$paid,$replace,$reason,$paidAt,$cashbook){
             if($replace)$this->reverseExpense($actor,$replace,$reason);
             $this->write('INSERT INTO delivery_expenses(expense_date,category,amount_cents,paid,paid_at,supplier,description,created_by_employee_id) VALUES(?,?,?,?,IF(?=1,COALESCE(?,UTC_TIMESTAMP()),NULL),?,?,?)',[$date,$category,$amount,(int)$paid,(int)$paid,$paidAt,$supplier,$description,$actor['id']]);$id=(int)$this->db->lastInsertId();
