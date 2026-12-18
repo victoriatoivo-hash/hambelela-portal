@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      MIV_TRACKING_OWNER_APPROVED_COMMIT: '4c72c669cfda5cc21c36822bd6a804e8e9977870'
+      MIV_TRACKING_OWNER_APPROVED_COMMIT: 'e6bf4fa8ddd07ae03b71e2d8648e13c31869d4bc'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,8 +35,9 @@ jobs:
               path.parent.mkdir(parents=True,exist_ok=True)
               path.write_text(content)
           PY
+          python3 tests/miv-standalone-test.py
           python3 scripts/build-miv-tracking.py
-          for f in standalone/miv/{shipments,track,tracking-store,index}.php; do php -l "$f"; done
+          for f in standalone/miv/{api,shipments,track,tracking-store,index}.php; do php -l "$f"; done
           node --check standalone/miv/assets/js/miv-tracking.js
           python3 -m py_compile scripts/deploy-miv-studio.py
       - name: Check invoice and tracking services, build Studio and verify the mobile workflow
@@ -71,7 +72,7 @@ jobs:
           grep -F 'Parcel tracking' /tmp/miv-track.html
           grep -F 'Invoice number' /tmp/miv-track.html
           ! grep -F 'name="code"' /tmp/miv-track.html
-          for asset in css/studio.css css/studio-shell.css js/studio.js js/studio-pdf-4.2.1.js; do
+          for asset in css/studio.css css/studio-shell.css js/studio.js js/miv-shipping.js js/studio-pdf-4.2.1.js; do
             curl --fail --silent --show-error --max-time 30 "https://chin.hambelelaorganic.com/assets/$asset?release=$GITHUB_SHA" -o /tmp/chin-asset
             cmp "standalone/miv/assets/$asset" /tmp/chin-asset
           done
